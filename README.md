@@ -138,7 +138,7 @@ clavely uses only symmetric cryptography: there is no key exchange, no public ke
 - The OS keyring is required; headless environments without a Secret Service (or equivalent) are not supported in v1.
 - Bitwarden resolution requires `BW_SESSION`; an expired session returns exit code 4 until the user unlocks the vault again.
 - MCP `run_command` buffers output until the command finishes (no streaming).
-- npm distribution relies on `optionalDependencies`; installations that skip optional dependencies can use the release tarball instead.
+- The npm package bundles prebuilt binaries for linux-x64, linux-arm64, darwin-x64, darwin-arm64, and win32-x64; other platforms can use a release tarball.
 
 ## Development
 
@@ -148,7 +148,7 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo test
 cargo test --features test-keyring
 node --check npm/clavely/bin/clavely.js
-bash -n scripts/npm-platform-package.sh
+node --check scripts/set-npm-version.js
 ```
 
 `test-keyring` swaps the OS keyring for `$CLAVELY_HOME/master.key` and honors `CLAVELY_TEST_NO_TTY`; it is never enabled in release builds.
@@ -157,26 +157,19 @@ bash -n scripts/npm-platform-package.sh
 
 The release workflow publishes with npm Trusted Publishing (OIDC) from GitHub Actions: the `publish` job has `id-token: write`, runs on Node 24, and installs npm >= 11.5.1 before publishing. It does not use an `NPM_TOKEN` secret or `NODE_AUTH_TOKEN`; the repository must be public.
 
-Published packages (six unscoped packages in total, and one Trusted Publisher is required for each): one core package `clavely` (the Node shim) plus five platform packages that each ship one native binary as an optional dependency. npm installs only the platform package matching the host OS and CPU:
-
-- `clavely`
-- `clavely-linux-x64`
-- `clavely-linux-arm64`
-- `clavely-darwin-x64`
-- `clavely-darwin-arm64`
-- `clavely-win32-x64`
+Published package: `clavely` (unscoped, one Trusted Publisher). The tarball contains the Node shim (`bin/clavely.js`) and the five prebuilt binaries under `bin/<platform>/` (`linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `win32-x64`); the shim selects the host binary.
 
 #### One-time first-publish bootstrap
 
-npm only allows configuring a Trusted Publisher for a package that already exists on the registry. Bootstrap each of the six packages once before the first OIDC release:
+npm only allows configuring a Trusted Publisher for a package that already exists on the registry. Bootstrap `clavely` once before the first OIDC release:
 
-1. Create a minimal package for each name (a `0.0.1` placeholder is enough: `name`, `version`, `license: "MIT OR Apache-2.0"`, `repository`).
-2. Publish each one using `npm publish --access public`. If npm prompts for a one-time password, approve it interactively; otherwise use a temporary automation or granular access token with publish rights and 2FA bypass for this bootstrap only. Do not store that token in the repository or as an `NPM_TOKEN` secret, and revoke it when the bootstrap is done.
-3. Configure the Trusted Publisher for each package (settings below). The release workflow then publishes the real `0.1.0` release packages with OIDC and automatic provenance.
+1. Create a minimal package (a `0.0.1` placeholder is enough: `name`, `version`, `license: "MIT OR Apache-2.0"`, `repository`).
+2. Publish it with `npm publish --access public`, approving the one-time password interactively (or with a temporary automation or granular access token with publish rights and 2FA bypass, revoked afterwards; never store that token in the repository or as an `NPM_TOKEN` secret).
+3. Configure the Trusted Publisher for `clavely` (settings below). The release workflow then publishes real releases with OIDC and automatic provenance.
 
-#### Per-package Trusted Publisher settings
+#### Trusted Publisher settings
 
-For EACH of `clavely` and the five `clavely-*` platform packages, open **Settings → Trusted Publishing** on npmjs.com and add a GitHub Actions publisher with:
+Open **Settings → Trusted Publishing** for `clavely` on npmjs.com and add a GitHub Actions publisher with:
 
 - Organization or user: `Agustin-Gigena`
 - Repository: `clavely`
@@ -184,15 +177,12 @@ For EACH of `clavely` and the five `clavely-*` platform packages, open **Setting
 - Environment: leave empty
 - Allowed actions: `npm publish`
 
-Or, once the packages exist and npm >= 11.5.1 is authenticated:
+Or, once the package exists and npm >= 11.5.1 is authenticated:
 
 ```sh
-for pkg in clavely clavely-linux-x64 clavely-linux-arm64 clavely-darwin-x64 clavely-darwin-arm64 clavely-win32-x64; do
-  npm trust github "$pkg" --file release.yml --repo Agustin-Gigena/clavely --allow-publish
-done
+npm trust github clavely --file release.yml --repo Agustin-Gigena/clavely --allow-publish
+npm trust list clavely
 ```
-
-Check each package with `npm trust list <package>`.
 
 #### Release checklist
 
@@ -204,7 +194,7 @@ git tag -a vX.Y.Z -m "clavely vX.Y.Z"
 git push origin vX.Y.Z
 ```
 
-3. The release workflow builds the five targets, publishes the six packages with OIDC, and creates a GitHub Release with `.tar.gz` assets. The tag must point at the commit whose `Cargo.toml` version matches the tag (the workflow verifies this) and whose `release.yml` contains the OIDC publish steps; re-run the workflow from the Actions tab if needed.
+3. The release workflow builds the five targets, adds the binaries to `npm/clavely`, publishes the single `clavely` package with OIDC, and creates a GitHub Release with one `.tar.gz` per target. The tag must point at the commit whose `Cargo.toml` version matches the tag (the workflow verifies this) and whose `release.yml` contains the OIDC publish steps; re-run the workflow from the Actions tab if needed.
 
 ## Roadmap
 

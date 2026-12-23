@@ -29,5 +29,3 @@ jobs:
         run: |
           node --check npm/clavely/bin/clavely.js
           node --check scripts/set-npm-version.js
-      - name: Shell syntax checks
-        run: bash -n scripts/npm-platform-package.sh

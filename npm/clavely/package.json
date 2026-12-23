@@ -11,16 +11,9 @@
     "clavely": "bin/clavely.js"
   },
   "files": [
-    "bin/clavely.js"
+    "bin"
   ],
   "engines": {
     "node": ">=18"
-  },
-  "optionalDependencies": {
-    "clavely-linux-x64": "0.1.0",
-    "clavely-linux-arm64": "0.1.0",
-    "clavely-darwin-x64": "0.1.0",
-    "clavely-darwin-arm64": "0.1.0",
-    "clavely-win32-x64": "0.1.0"
   }
 }

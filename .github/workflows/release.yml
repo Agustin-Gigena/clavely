@@ -92,20 +92,23 @@ jobs:
           fi
       - name: Set npm package version
         run: node scripts/set-npm-version.js "${GITHUB_REF_NAME#v}"
-      - name: Build platform npm packages
+      - name: Add prebuilt binaries to npm package
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          bash scripts/npm-platform-package.sh linux-x64 "$VERSION" artifacts/clavely-linux-x64
-          bash scripts/npm-platform-package.sh linux-arm64 "$VERSION" artifacts/clavely-linux-arm64
-          bash scripts/npm-platform-package.sh darwin-x64 "$VERSION" artifacts/clavely-darwin-x64
-          bash scripts/npm-platform-package.sh darwin-arm64 "$VERSION" artifacts/clavely-darwin-arm64
-          bash scripts/npm-platform-package.sh win32-x64 "$VERSION" artifacts/clavely-win32-x64.exe
-      - name: Publish platform packages
-        run: |
-          for dir in dist/npm/clavely-*; do
-            npm publish "$dir" --access public
-          done
-      - name: Publish main package
+          set -euo pipefail
+          install_binary() {
+            platform="$1"
+            src="$2"
+            dst="$3"
+            mkdir -p "npm/clavely/bin/$platform"
+            cp "$src" "npm/clavely/bin/$platform/$dst"
+            chmod +x "npm/clavely/bin/$platform/$dst"
+          }
+          install_binary linux-x64 artifacts/clavely-linux-x64 clavely
+          install_binary linux-arm64 artifacts/clavely-linux-arm64 clavely
+          install_binary darwin-x64 artifacts/clavely-darwin-x64 clavely
+          install_binary darwin-arm64 artifacts/clavely-darwin-arm64 clavely
+          install_binary win32-x64 artifacts/clavely-win32-x64.exe clavely.exe
+      - name: Publish package
         run: npm publish npm/clavely --access public
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

@@ -1,19 +1,15 @@
 #!/usr/bin/env node
 const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
 const path = require('node:path');
 
-const platform = process.platform;
-const arch = process.arch;
-const pkg = `clavely-${platform}-${arch}`;
+const platform = `${process.platform}-${process.arch}`;
+const exeName = process.platform === 'win32' ? 'clavely.exe' : 'clavely';
+const binPath = path.join(__dirname, platform, exeName);
 
-let binPath;
-try {
-  const pkgJson = require.resolve(`${pkg}/package.json`);
-  const exeName = platform === 'win32' ? 'clavely.exe' : 'clavely';
-  binPath = path.join(path.dirname(pkgJson), 'bin', exeName);
-} catch (err) {
+if (!fs.existsSync(binPath)) {
   console.error(
-    `clavely: no prebuilt binary for ${platform}-${arch}. Install a release tarball from https://github.com/Agustin-Gigena/clavely/releases.`
+    `clavely: no prebuilt binary for ${platform}. Install a release tarball from https://github.com/Agustin-Gigena/clavely/releases.`
   );
   process.exit(2);
 }
