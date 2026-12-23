@@ -34,9 +34,16 @@ With a TTY, `clavely set NAME` prompts for the value with hidden input instead o
 
 ### Bitwarden
 
+The Bitwarden commands below require a vault initialized with `both` storage. Choose `both` during `clavely init` in Quick start above, or for a fresh vault run once:
+
+```sh
+clavely init --storage both --default-approval ask
+```
+
+Then unlock Bitwarden and store references:
+
 ```sh
 export BW_SESSION="$(bw unlock --raw)"
-clavely init --storage both --default-approval ask
 clavely set GH_TOKEN --from-bw "GitHub token"          # defaults to login.password
 clavely set REGION --from-bw "AWS account/region"      # field = username | notes | custom field name
 ```

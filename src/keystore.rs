@@ -13,6 +13,8 @@ pub enum KeyStoreError {
     Keyring(String),
     #[error("invalid master key encoding")]
     InvalidKey,
+    #[error("master key missing from the key store; restore it or re-initialize the vault")]
+    MissingKey,
     #[error("key store I/O error: {0}")]
     Io(#[from] std::io::Error),
 }

@@ -62,13 +62,15 @@ impl App {
     }
 
     pub fn open(home: &Path, store: &dyn MasterKeyStore) -> Result<Self, AppError> {
-        let key = store.get()?.ok_or(AppError::NotInitialized)?;
-        let cipher =
-            Cipher::from_bytes(&key).map_err(|_| AppError::KeyStore(KeyStoreError::InvalidKey))?;
         let db = db_path(home);
         if !db.exists() {
             return Err(AppError::NotInitialized);
         }
+        let key = store
+            .get()?
+            .ok_or(AppError::KeyStore(KeyStoreError::MissingKey))?;
+        let cipher =
+            Cipher::from_bytes(&key).map_err(|_| AppError::KeyStore(KeyStoreError::InvalidKey))?;
         let vault = Vault::open(&db)?;
         Ok(Self { vault, cipher })
     }

@@ -96,3 +96,16 @@ fn reopened_app_decrypts_existing_secret() {
         other => panic!("unexpected value: {other:?}"),
     }
 }
+
+#[test]
+fn open_with_existing_vault_but_missing_master_key_is_key_store_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let store = FakeStore(Mutex::new(None));
+    App::init(&home, &store).unwrap();
+    let empty = FakeStore(Mutex::new(None));
+    assert!(matches!(
+        App::open(&home, &empty),
+        Err(AppError::KeyStore(KeyStoreError::MissingKey))
+    ));
+}

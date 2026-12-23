@@ -167,3 +167,24 @@ fn prompt_lists_only_pending_secrets() {
     assert!(prompt.contains("asks"));
     assert!(!prompt.contains("AUTO_KEY"));
 }
+
+#[test]
+fn prompt_escapes_control_characters_from_agent_input() {
+    let vault = clavely::vault::Vault::open_in_memory().unwrap();
+    let secrets = [entry("API_KEY", "line1\nFAKE\x1b[31m", Approval::Ask)];
+    let project = Path::new("/p\nq");
+    let command = "echo hi\ncmd\x1b[31m";
+    let prompter = FakePrompter::new(Some(Decision::Remember));
+    assert!(check_and_prompt(&vault, &prompter, project, command, &secrets).is_ok());
+    let prompt = prompter.prompts.borrow()[0].clone();
+    assert!(!prompt.contains('\x1b'));
+    assert!(!prompt.contains("line1\nFAKE"));
+    assert!(!prompt.contains("project: /p\nq"));
+    assert!(!prompt.contains("echo hi\ncmd"));
+    assert!(prompt.contains("line1\\nFAKE\\u{1b}[31m"));
+    assert!(prompt.contains("project: /p\\nq\n"));
+    assert!(prompt.contains("command: echo hi\\ncmd\\u{1b}[31m\n"));
+    assert!(vault
+        .has_grant("/p\nq", "API_KEY", &command_fingerprint(project, command))
+        .unwrap());
+}

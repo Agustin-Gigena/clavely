@@ -5,12 +5,10 @@ on:
     tags:
       - "v*"
 
-permissions:
-  contents: write
-  id-token: write
-
 jobs:
   build:
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -49,11 +47,15 @@ jobs:
       - name: Collect binary
         shell: bash
         run: |
-          mkdir -p artifact
+          mkdir -p artifact staging
           if [ "${{ matrix.platform }}" = "win32-x64" ]; then
             cp "target/${{ matrix.target }}/release/clavely.exe" "artifact/clavely-${{ matrix.platform }}.exe"
+            cp "target/${{ matrix.target }}/release/clavely.exe" "staging/clavely.exe"
+            tar -czf "artifact/clavely-${{ matrix.platform }}.tar.gz" -C staging clavely.exe
           else
             cp "target/${{ matrix.target }}/release/clavely" "artifact/clavely-${{ matrix.platform }}"
+            cp "target/${{ matrix.target }}/release/clavely" "staging/clavely"
+            tar -czf "artifact/clavely-${{ matrix.platform }}.tar.gz" -C staging clavely
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -62,6 +64,9 @@ jobs:
 
   publish:
     needs: build
+    permissions:
+      contents: write
+      id-token: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -106,4 +111,4 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/*
+          files: artifacts/*.tar.gz

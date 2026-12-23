@@ -157,3 +157,64 @@ fn mcp_exposes_two_tools_and_redacts_command_output() {
     let _ = server.kill();
     let _ = server.wait();
 }
+
+#[test]
+fn list_secrets_on_fresh_home_errors_without_creating_vault() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("fresh");
+
+    let mut server = Command::new(bin())
+        .arg("mcp")
+        .env("CLAVELY_HOME", &home)
+        .env("CLAVELY_TEST_NO_TTY", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = server.stdin.take().unwrap();
+    let mut stdout = BufReader::new(server.stdout.take().unwrap());
+
+    send(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": { "name": "clavely-test", "version": "0.1.0" }
+            }
+        }),
+    );
+    let init = recv_response(&mut stdout, 1);
+    assert!(init.get("result").is_some(), "initialize failed: {init}");
+
+    send(
+        &mut stdin,
+        &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+    );
+
+    send(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "list_secrets", "arguments": {} }
+        }),
+    );
+    let listed = recv_response(&mut stdout, 2);
+    assert_eq!(
+        listed["result"]["isError"], true,
+        "unexpected result: {listed}"
+    );
+    let text = listed["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("not initialized"), "unexpected text: {text}");
+    assert!(!home.join("vault.db").exists());
+
+    drop(stdin);
+    let _ = server.kill();
+    let _ = server.wait();
+}

@@ -127,6 +127,24 @@ fn full_local_flow_redacts_and_lists_only_two_fields() {
 }
 
 #[test]
+fn list_with_missing_master_key_exits_5() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let out = run_cli(
+        home,
+        &["init", "--storage", "local", "--default-approval", "auto"],
+        None,
+    );
+    assert!(out.status.success(), "init failed: {}", stderr(&out));
+    std::fs::remove_file(home.join("master.key")).unwrap();
+
+    let out = run_cli(home, &["list"], None);
+    assert_eq!(out.status.code(), Some(5));
+    assert!(stderr(&out).contains("master key"));
+    assert!(home.join("vault.db").exists());
+}
+
+#[test]
 fn non_interactive_init_requires_flags() {
     let dir = tempfile::tempdir().unwrap();
     let out = run_cli(dir.path(), &["init"], None);
@@ -292,5 +310,6 @@ fn skill_prints_frontmatter_and_usage() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.starts_with("---\nname: clavely\n"));
     assert!(text.contains("clavely run --with"));
+    assert!(text.contains("sh -c 'curl"));
     assert!(text.contains("clavely list --json"));
 }

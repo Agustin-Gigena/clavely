@@ -20,13 +20,14 @@ Returns an array of `{ "name": "...", "description": "..." }`.
 Inject a secret into a command as an environment variable named after the secret:
 
 ```sh
-clavely run --with API_KEY -- curl -sS -H "Authorization: Bearer $API_KEY" https://api.example.com/
+clavely run --with API_KEY -- sh -c 'curl -sS -H "Authorization: Bearer $API_KEY" https://api.example.com/'
 ```
 
 Multiple secrets: `clavely run --with API_KEY,OTHER_KEY -- <command> [args...]`.
 
 - Put the command and its arguments after `--`.
 - Inside the command, the secret is available as `$NAME`.
+- The secret only exists inside the child process, so the child's shell must expand it: wrap the command in `sh -c '...'` (or `cmd /C "..."` on Windows). A `$NAME` expanded by your own shell before `clavely` starts will be empty.
 - Output is redacted: any occurrence of the value is replaced with `[redacted:NAME]`.
 
 ## Rules

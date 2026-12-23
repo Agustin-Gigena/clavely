@@ -5,7 +5,7 @@ use rmcp::{
 };
 use serde::Deserialize;
 
-use crate::app::{self, App};
+use crate::app::{self, App, AppError};
 use crate::approval::{self, TtyPrompter};
 use crate::keystore;
 use crate::run::{self, CaptureSink};
@@ -56,7 +56,11 @@ impl ServerHandler for ClavelyServer {}
 
 fn list_secrets_impl() -> Result<String, String> {
     let home = app::home_dir();
-    let vault = Vault::open(&app::db_path(&home)).map_err(|e| format!("clavely: {e}"))?;
+    let db = app::db_path(&home);
+    if !db.exists() {
+        return Err(format!("clavely: {}", AppError::NotInitialized));
+    }
+    let vault = Vault::open(&db).map_err(|e| format!("clavely: {e}"))?;
     let secrets = vault.list().map_err(|e| format!("clavely: {e}"))?;
     serde_json::to_string(&secrets).map_err(|e| format!("clavely: {e}"))
 }

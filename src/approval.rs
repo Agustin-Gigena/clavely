@@ -102,6 +102,23 @@ pub fn command_display(argv: &[String]) -> String {
     argv.join(" ")
 }
 
+fn escape_display(input: &str) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(input.len());
+    for c in input.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => {
+                let _ = write!(out, "\\u{{{:x}}}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 pub fn command_fingerprint(project: &Path, command: &str) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(project.to_string_lossy().as_bytes());
@@ -138,11 +155,15 @@ pub fn check_and_prompt(
         if secret.description.is_empty() {
             prompt.push_str(&format!("  - {}\n", secret.name));
         } else {
-            prompt.push_str(&format!("  - {} - {}\n", secret.name, secret.description));
+            prompt.push_str(&format!(
+                "  - {} - {}\n",
+                secret.name,
+                escape_display(&secret.description)
+            ));
         }
     }
-    prompt.push_str(&format!("  project: {}\n", project_str));
-    prompt.push_str(&format!("  command: {}\n", command));
+    prompt.push_str(&format!("  project: {}\n", escape_display(&project_str)));
+    prompt.push_str(&format!("  command: {}\n", escape_display(command)));
     prompt.push_str("Allow? [o] once / [r] remember this command for this project / [n] deny: ");
     match prompter.ask(&prompt) {
         Some(Decision::Once) => Ok(()),
