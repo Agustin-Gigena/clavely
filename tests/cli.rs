@@ -49,6 +49,16 @@ fn write_fake_bw(base: &Path, body: &str) -> PathBuf {
     let mut perms = std::fs::metadata(&path).unwrap().permissions();
     perms.set_mode(0o755);
     std::fs::set_permissions(&path, perms).unwrap();
+    // A sibling test's fork can briefly inherit this write fd and make exec fail with ETXTBSY.
+    for attempt in 0..20 {
+        match Command::new(&path).arg("--version").output() {
+            Ok(_) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 19 => {
+                std::thread::sleep(std::time::Duration::from_millis(10 * (attempt + 1)));
+            }
+            Err(e) => panic!("fake bw script cannot be executed: {e}"),
+        }
+    }
     bin_dir
 }
 
