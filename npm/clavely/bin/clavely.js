@@ -4,7 +4,7 @@ const path = require('node:path');
 
 const platform = process.platform;
 const arch = process.arch;
-const pkg = `@clavely/${platform}-${arch}`;
+const pkg = `clavely-${platform}-${arch}`;
 
 let binPath;
 try {

@@ -157,34 +157,26 @@ bash -n scripts/npm-platform-package.sh
 
 The release workflow publishes with npm Trusted Publishing (OIDC) from GitHub Actions: the `publish` job has `id-token: write`, runs on Node 24, and installs npm >= 11.5.1 before publishing. It does not use an `NPM_TOKEN` secret or `NODE_AUTH_TOKEN`; the repository must be public.
 
-Published packages (six in total, and one Trusted Publisher is required for each): one core package `clavely` (the Node shim) plus five platform packages that each ship one native binary as an optional dependency. npm installs only the platform package matching the host OS and CPU:
+Published packages (six unscoped packages in total, and one Trusted Publisher is required for each): one core package `clavely` (the Node shim) plus five platform packages that each ship one native binary as an optional dependency. npm installs only the platform package matching the host OS and CPU:
 
 - `clavely`
-- `@clavely/linux-x64`
-- `@clavely/linux-arm64`
-- `@clavely/darwin-x64`
-- `@clavely/darwin-arm64`
-- `@clavely/win32-x64`
-
-#### Prerequisite: the `@clavely` npm organization
-
-The five platform packages use the `@clavely` scope, which must exist under your npm account before the bootstrap. Create the organization once at https://www.npmjs.com/org/create with the name `clavely` on the free "Unlimited public packages" plan, then confirm the account can list it:
-
-```sh
-npm org ls clavely
-```
+- `clavely-linux-x64`
+- `clavely-linux-arm64`
+- `clavely-darwin-x64`
+- `clavely-darwin-arm64`
+- `clavely-win32-x64`
 
 #### One-time first-publish bootstrap
 
 npm only allows configuring a Trusted Publisher for a package that already exists on the registry. Bootstrap each of the six packages once before the first OIDC release:
 
 1. Create a minimal package for each name (a `0.0.1` placeholder is enough: `name`, `version`, `license: "MIT OR Apache-2.0"`, `repository`).
-2. Publish each one using `npm publish --access public` (scoped packages need `--access public` too). If npm prompts for a one-time password, approve it interactively; otherwise use a temporary automation or granular access token with publish rights and 2FA bypass for this bootstrap only. Do not store that token in the repository or as an `NPM_TOKEN` secret, and revoke it when the bootstrap is done.
+2. Publish each one using `npm publish --access public`. If npm prompts for a one-time password, approve it interactively; otherwise use a temporary automation or granular access token with publish rights and 2FA bypass for this bootstrap only. Do not store that token in the repository or as an `NPM_TOKEN` secret, and revoke it when the bootstrap is done.
 3. Configure the Trusted Publisher for each package (settings below). The release workflow then publishes the real `0.1.0` release packages with OIDC and automatic provenance.
 
 #### Per-package Trusted Publisher settings
 
-For EACH of `clavely` and the five `@clavely/*` packages, open **Settings → Trusted Publishing** on npmjs.com and add a GitHub Actions publisher with:
+For EACH of `clavely` and the five `clavely-*` platform packages, open **Settings → Trusted Publishing** on npmjs.com and add a GitHub Actions publisher with:
 
 - Organization or user: `Agustin-Gigena`
 - Repository: `clavely`
@@ -195,7 +187,7 @@ For EACH of `clavely` and the five `@clavely/*` packages, open **Settings → Tr
 Or, once the packages exist and npm >= 11.5.1 is authenticated:
 
 ```sh
-for pkg in clavely @clavely/linux-x64 @clavely/linux-arm64 @clavely/darwin-x64 @clavely/darwin-arm64 @clavely/win32-x64; do
+for pkg in clavely clavely-linux-x64 clavely-linux-arm64 clavely-darwin-x64 clavely-darwin-arm64 clavely-win32-x64; do
   npm trust github "$pkg" --file release.yml --repo Agustin-Gigena/clavely --allow-publish
 done
 ```

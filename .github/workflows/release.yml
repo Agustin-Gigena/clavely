@@ -102,7 +102,7 @@ jobs:
           bash scripts/npm-platform-package.sh win32-x64 "$VERSION" artifacts/clavely-win32-x64.exe
       - name: Publish platform packages
         run: |
-          for dir in dist/npm/@clavely/*; do
+          for dir in dist/npm/clavely-*; do
             npm publish "$dir" --access public
           done
       - name: Publish main package

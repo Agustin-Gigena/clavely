@@ -16,7 +16,7 @@ case "$platform" in
   *) bin_name="clavely" ;;
 esac
 
-dir="dist/npm/@clavely/$platform"
+dir="dist/npm/clavely-$platform"
 rm -rf "$dir"
 mkdir -p "$dir/bin"
 cp "$binary" "$dir/bin/$bin_name"
@@ -24,7 +24,7 @@ chmod +x "$dir/bin/$bin_name"
 
 cat > "$dir/package.json" <<EOF
 {
-  "name": "@clavely/$platform",
+  "name": "clavely-$platform",
   "version": "$version",
   "license": "MIT OR Apache-2.0",
   "repository": {
