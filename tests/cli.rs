@@ -1,0 +1,221 @@
+#![cfg(all(feature = "test-keyring", unix))]
+
+use serde_json::Value;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+fn bin() -> &'static str {
+    env!("CARGO_BIN_EXE_clavely")
+}
+
+fn run_cli(home: &Path, args: &[&str], stdin: Option<&[u8]>) -> Output {
+    run_cli_env(home, args, stdin, &[])
+}
+
+fn run_cli_env(home: &Path, args: &[&str], stdin: Option<&[u8]>, envs: &[(&str, &str)]) -> Output {
+    let mut cmd = Command::new(bin());
+    cmd.args(args)
+        .env("CLAVELY_HOME", home)
+        .env_remove("BW_SESSION")
+        .env_remove("CLAVELY_TEST_NO_TTY");
+    for (key, value) in envs {
+        cmd.env(key, value);
+    }
+    match stdin {
+        Some(bytes) => {
+            cmd.stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let mut child = cmd.spawn().unwrap();
+            child.stdin.as_mut().unwrap().write_all(bytes).unwrap();
+            child.wait_with_output().unwrap()
+        }
+        None => {
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            cmd.output().unwrap()
+        }
+    }
+}
+
+fn write_fake_bw(base: &Path, body: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin_dir = base.join("bin");
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    let path = bin_dir.join("bw");
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    let mut perms = std::fs::metadata(&path).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&path, perms).unwrap();
+    bin_dir
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).to_string()
+}
+
+#[test]
+fn full_local_flow_redacts_and_lists_only_two_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+
+    let out = run_cli(home, &["init", "--storage", "local", "--default-approval", "auto"], None);
+    assert!(out.status.success(), "init failed: {}", stderr(&out));
+
+    let out = run_cli(
+        home,
+        &["set", "API_KEY", "--description", "demo key"],
+        Some(b"s3cr3t-value"),
+    );
+    assert!(out.status.success(), "set failed: {}", stderr(&out));
+
+    let out = run_cli(home, &["list", "--json"], None);
+    assert!(out.status.success());
+    let list: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    let obj = list[0].as_object().unwrap();
+    let mut keys: Vec<&String> = obj.keys().collect();
+    keys.sort();
+    assert_eq!(keys, vec!["description", "name"]);
+    assert_eq!(obj["name"], "API_KEY");
+    assert_eq!(obj["description"], "demo key");
+
+    let out = run_cli(
+        home,
+        &["run", "--with", "API_KEY", "--", "sh", "-c", "printf %s \"$API_KEY\""],
+        None,
+    );
+    assert!(out.status.success(), "run failed: {}", stderr(&out));
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "[redacted:API_KEY]");
+
+    let out = run_cli(
+        home,
+        &["run", "--with", "API_KEY", "--", "sh", "-c", "exit 7"],
+        None,
+    );
+    assert_eq!(out.status.code(), Some(7));
+
+    let out = run_cli(home, &["rm", "API_KEY"], None);
+    assert!(out.status.success());
+    let out = run_cli(home, &["list", "--json"], None);
+    let list: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(list.to_string(), "[]");
+}
+
+#[test]
+fn non_interactive_init_requires_flags() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run_cli(dir.path(), &["init"], None);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("non-interactive init requires"));
+}
+
+#[test]
+fn set_rejects_empty_values_and_invalid_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    run_cli(home, &["init", "--storage", "local", "--default-approval", "auto"], None);
+
+    let out = run_cli(home, &["set", "EMPTY_KEY"], Some(b""));
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("must not be empty"));
+
+    let out = run_cli(home, &["set", "bad-name"], Some(b"value"));
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("invalid secret name"));
+}
+
+#[test]
+fn ask_without_tty_denies_and_does_not_execute() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    run_cli(home, &["init", "--storage", "local", "--default-approval", "ask"], None);
+    let out = run_cli(home, &["set", "API_KEY"], Some(b"value"));
+    assert!(out.status.success(), "set failed: {}", stderr(&out));
+
+    let marker = home.join("marker");
+    let command = format!("touch '{}'", marker.display());
+    let out = run_cli_env(
+        home,
+        &["run", "--with", "API_KEY", "--", "sh", "-c", command.as_str()],
+        None,
+        &[("CLAVELY_TEST_NO_TTY", "1")],
+    );
+    assert_eq!(out.status.code(), Some(3));
+    assert!(stderr(&out).contains("denied"));
+    assert!(!marker.exists());
+}
+
+#[test]
+fn init_with_bitwarden_requires_bw_and_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let no_bw = dir.path().join("empty-path");
+    std::fs::create_dir_all(&no_bw).unwrap();
+    let home = dir.path().join("home-no-bw");
+    let out = run_cli_env(
+        &home,
+        &["init", "--storage", "bitwarden", "--default-approval", "ask"],
+        None,
+        &[("PATH", no_bw.to_str().unwrap())],
+    );
+    assert_eq!(out.status.code(), Some(4));
+    assert!(stderr(&out).contains("`bw` not found"));
+    assert!(!home.join("vault.db").exists());
+
+    let bin_dir = write_fake_bw(dir.path(), "echo 2025.1.0; exit 0");
+    let home = dir.path().join("home-no-session");
+    let out = run_cli_env(
+        &home,
+        &["init", "--storage", "bitwarden", "--default-approval", "ask"],
+        None,
+        &[("PATH", bin_dir.to_str().unwrap())],
+    );
+    assert_eq!(out.status.code(), Some(4));
+    assert!(stderr(&out).contains("BW_SESSION"));
+    assert!(!home.join("vault.db").exists());
+}
+
+#[test]
+fn bitwarden_reference_is_resolved_at_run_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake_bw = r#"if [ "$1" = "--version" ]; then echo "2025.1.0"; exit 0; fi
+if [ "$1" = "get" ] && [ "$2" = "item" ] && [ "$3" = "MyItem" ]; then
+  printf '%s' '{"login":{"password":"bw-secret-value"}}'
+  exit 0
+fi
+exit 1"#;
+    let bin_dir = write_fake_bw(dir.path(), fake_bw);
+    let path_env = format!(
+        "{}:{}",
+        bin_dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let home = dir.path().join("home");
+
+    let out = run_cli_env(
+        &home,
+        &["init", "--storage", "bitwarden", "--default-approval", "auto"],
+        None,
+        &[("PATH", path_env.as_str()), ("BW_SESSION", "test-session")],
+    );
+    assert!(out.status.success(), "init failed: {}", stderr(&out));
+
+    let out = run_cli_env(
+        &home,
+        &["set", "API_KEY", "--from-bw", "MyItem"],
+        None,
+        &[("PATH", path_env.as_str()), ("BW_SESSION", "test-session")],
+    );
+    assert!(out.status.success(), "set failed: {}", stderr(&out));
+
+    let out = run_cli_env(
+        &home,
+        &["run", "--with", "API_KEY", "--", "sh", "-c", "printf %s \"$API_KEY\""],
+        None,
+        &[("PATH", path_env.as_str()), ("BW_SESSION", "test-session")],
+    );
+    assert!(out.status.success(), "run failed: {}", stderr(&out));
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "[redacted:API_KEY]");
+}
