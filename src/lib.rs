@@ -1,4 +1,5 @@
 pub mod app;
+pub mod approval;
 pub mod crypto;
 pub mod keystore;
 pub mod providers;

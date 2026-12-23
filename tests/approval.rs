@@ -1,0 +1,161 @@
+use clavely::approval::{
+    check_and_prompt, command_display, command_fingerprint, project_root, ApprovalError, Decision,
+    Prompter, SecretApproval,
+};
+use clavely::vault::Approval;
+use std::cell::RefCell;
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+struct FakePrompter {
+    decision: Option<Decision>,
+    calls: AtomicUsize,
+    prompts: RefCell<Vec<String>>,
+}
+
+impl FakePrompter {
+    fn new(decision: Option<Decision>) -> Self {
+        Self {
+            decision,
+            calls: AtomicUsize::new(0),
+            prompts: RefCell::new(Vec::new()),
+        }
+    }
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+impl Prompter for FakePrompter {
+    fn ask(&self, prompt: &str) -> Option<Decision> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.prompts.borrow_mut().push(prompt.to_string());
+        self.decision
+    }
+}
+
+fn entry(name: &str, description: &str, approval: Approval) -> SecretApproval {
+    SecretApproval {
+        name: name.to_string(),
+        description: description.to_string(),
+        approval,
+    }
+}
+
+#[test]
+fn project_root_walks_up_to_git_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    let nested = repo.join("a").join("b");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    assert_eq!(project_root(&nested), repo.canonicalize().unwrap());
+}
+
+#[test]
+fn project_root_falls_back_to_start_when_no_git() {
+    let dir = tempfile::tempdir().unwrap();
+    let nested = dir.path().join("plain").join("dir");
+    std::fs::create_dir_all(&nested).unwrap();
+    assert_eq!(project_root(&nested), nested.canonicalize().unwrap());
+}
+
+#[test]
+fn fingerprints_are_stable_and_scoped() {
+    let a = command_fingerprint(Path::new("/proj-a"), "curl https://x");
+    let b = command_fingerprint(Path::new("/proj-a"), "curl https://x");
+    let c = command_fingerprint(Path::new("/proj-b"), "curl https://x");
+    let d = command_fingerprint(Path::new("/proj-a"), "curl https://y");
+    assert_eq!(a, b);
+    assert_ne!(a, c);
+    assert_ne!(a, d);
+    assert_eq!(command_display(&["curl".into(), "-s".into()]), "curl -s");
+}
+
+#[test]
+fn auto_secret_never_prompts() {
+    let vault = clavely::vault::Vault::open_in_memory().unwrap();
+    let prompter = FakePrompter::new(None);
+    let secrets = [entry("AUTO_KEY", "auto", Approval::Auto)];
+    assert!(check_and_prompt(&vault, &prompter, Path::new("/p"), "cmd", &secrets).is_ok());
+    assert_eq!(prompter.calls(), 0);
+}
+
+#[test]
+fn ask_without_terminal_is_denied() {
+    let vault = clavely::vault::Vault::open_in_memory().unwrap();
+    let prompter = FakePrompter::new(None);
+    let secrets = [entry("API_KEY", "demo", Approval::Ask)];
+    assert!(matches!(
+        check_and_prompt(&vault, &prompter, Path::new("/p"), "curl x", &secrets),
+        Err(ApprovalError::Denied)
+    ));
+    assert_eq!(prompter.calls(), 1);
+    assert!(!vault
+        .has_grant("/p", "API_KEY", &command_fingerprint(Path::new("/p"), "curl x"))
+        .unwrap());
+}
+
+#[test]
+fn remember_stores_grant_and_skips_next_prompt_for_same_command() {
+    let vault = clavely::vault::Vault::open_in_memory().unwrap();
+    let secrets = [entry("API_KEY", "demo", Approval::Ask)];
+    let first = FakePrompter::new(Some(Decision::Remember));
+    assert!(check_and_prompt(&vault, &first, Path::new("/p"), "curl x", &secrets).is_ok());
+    assert_eq!(first.calls(), 1);
+    let prompt = first.prompts.borrow()[0].clone();
+    assert!(prompt.contains("API_KEY"));
+    assert!(prompt.contains("demo"));
+    assert!(prompt.contains("curl x"));
+
+    let second = FakePrompter::new(None);
+    assert!(check_and_prompt(&vault, &second, Path::new("/p"), "curl x", &secrets).is_ok());
+    assert_eq!(second.calls(), 0);
+
+    // A different command is a different grant.
+    let third = FakePrompter::new(None);
+    assert!(matches!(
+        check_and_prompt(&vault, &third, Path::new("/p"), "curl y", &secrets),
+        Err(ApprovalError::Denied)
+    ));
+    assert_eq!(third.calls(), 1);
+}
+
+#[test]
+fn once_does_not_store_grant() {
+    let vault = clavely::vault::Vault::open_in_memory().unwrap();
+    let secrets = [entry("API_KEY", "", Approval::Ask)];
+    let prompter = FakePrompter::new(Some(Decision::Once));
+    assert!(check_and_prompt(&vault, &prompter, Path::new("/p"), "cmd", &secrets).is_ok());
+    assert!(check_and_prompt(&vault, &prompter, Path::new("/p"), "cmd", &secrets).is_ok());
+    assert_eq!(prompter.calls(), 2);
+}
+
+#[test]
+fn deny_does_not_store_grant() {
+    let vault = clavely::vault::Vault::open_in_memory().unwrap();
+    let secrets = [entry("API_KEY", "", Approval::Ask)];
+    let prompter = FakePrompter::new(Some(Decision::Deny));
+    assert!(matches!(
+        check_and_prompt(&vault, &prompter, Path::new("/p"), "cmd", &secrets),
+        Err(ApprovalError::Denied)
+    ));
+    assert!(!vault
+        .has_grant("/p", "API_KEY", &command_fingerprint(Path::new("/p"), "cmd"))
+        .unwrap());
+}
+
+#[test]
+fn prompt_lists_only_pending_secrets() {
+    let vault = clavely::vault::Vault::open_in_memory().unwrap();
+    let secrets = [
+        entry("AUTO_KEY", "auto", Approval::Auto),
+        entry("ASK_KEY", "asks", Approval::Ask),
+    ];
+    let prompter = FakePrompter::new(Some(Decision::Deny));
+    let _ = check_and_prompt(&vault, &prompter, Path::new("/p"), "cmd", &secrets);
+    let prompt = prompter.prompts.borrow()[0].clone();
+    assert!(prompt.contains("ASK_KEY"));
+    assert!(prompt.contains("asks"));
+    assert!(!prompt.contains("AUTO_KEY"));
+}
