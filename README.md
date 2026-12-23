@@ -9,6 +9,8 @@ $ clavely run --with API_KEY -- sh -c 'printf %s "$API_KEY"'
 
 clavely stores each secret as `{ name, value, description }`. Agents can list only `name` and `description`; the value is injected into a child process as an environment variable and redacted from its output. There is no command, tool, or flag that prints a value.
 
+See the [User Guide](docs/USER_GUIDE.md) for a step-by-step walkthrough covering installation, approvals, Bitwarden, agent integrations, and troubleshooting.
+
 ## Install
 
 Requires Node.js 18+ for the npm shim. The CLI itself is a single Rust binary.
