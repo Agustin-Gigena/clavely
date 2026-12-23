@@ -11,6 +11,8 @@ clavely stores each secret as `{ name, value, description }`. Agents can list on
 
 See the [User Guide](docs/USER_GUIDE.md) for a step-by-step walkthrough covering installation, approvals, Bitwarden, agent integrations, and troubleshooting.
 
+To let a coding agent install the CLI, skill, and MCP server into its own harness, paste the prompt from [agent-install.md](agent-install.md).
+
 ## Install
 
 Requires Node.js 18+ for the npm shim. The CLI itself is a single Rust binary.
