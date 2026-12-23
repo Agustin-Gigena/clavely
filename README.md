@@ -153,7 +153,58 @@ bash -n scripts/npm-platform-package.sh
 
 `test-keyring` swaps the OS keyring for `$CLAVELY_HOME/master.key` and honors `CLAVELY_TEST_NO_TTY`; it is never enabled in release builds.
 
-Release checklist: bump `version` in `Cargo.toml`, run `cargo check` to refresh `Cargo.lock`, commit, tag `vX.Y.Z`, and push the tag. The release workflow requires an `NPM_TOKEN` repository secret and a public repository for npm provenance.
+### Releasing and npm Trusted Publishing
+
+The release workflow publishes with npm Trusted Publishing (OIDC) from GitHub Actions: the `publish` job has `id-token: write`, runs on Node 24, and installs npm >= 11.5.1 before publishing. It does not use an `NPM_TOKEN` secret or `NODE_AUTH_TOKEN`; the repository must be public.
+
+Published packages (one Trusted Publisher is required for each):
+
+- `clavely`
+- `@clavely/linux-x64`
+- `@clavely/linux-arm64`
+- `@clavely/darwin-x64`
+- `@clavely/darwin-arm64`
+- `@clavely/win32-x64`
+
+#### One-time first-publish bootstrap
+
+npm only allows configuring a Trusted Publisher for a package that already exists on the registry. Bootstrap each of the six packages once before the first OIDC release:
+
+1. Create a minimal package for each name (a `0.0.1` placeholder is enough: `name`, `version`, `license: "MIT OR Apache-2.0"`, `repository`).
+2. Publish each one with an npm automation or granular access token that has publish rights and bypasses 2FA (or from the npmjs website), using `npm publish --access public` for scoped packages too. Do not store this bootstrap token in the repository or as an `NPM_TOKEN` secret.
+3. Configure the Trusted Publisher for each package (settings below). The release workflow then publishes the real `0.1.0` release packages with OIDC and automatic provenance.
+
+#### Per-package Trusted Publisher settings
+
+For EACH of `clavely` and the five `@clavely/*` packages, open **Settings → Trusted Publishing** on npmjs.com and add a GitHub Actions publisher with:
+
+- Organization or user: `Agustin-Gigena`
+- Repository: `clavely`
+- Workflow filename: `release.yml` (relative to `.github/workflows/`)
+- Environment: leave empty
+- Allowed actions: `npm publish`
+
+Or, once the packages exist and npm >= 11.5.1 is authenticated:
+
+```sh
+for pkg in clavely @clavely/linux-x64 @clavely/linux-arm64 @clavely/darwin-x64 @clavely/darwin-arm64 @clavely/win32-x64; do
+  npm trust github "$pkg" --file release.yml --repo Agustin-Gigena/clavely --allow-publish
+done
+```
+
+Check each package with `npm trust list <package>`.
+
+#### Release checklist
+
+1. Bump `version` in `Cargo.toml` and run `cargo check` to refresh `Cargo.lock`; commit both.
+2. Push `main` (CI runs), then create and push the tag:
+
+```sh
+git tag -a vX.Y.Z -m "clavely vX.Y.Z"
+git push origin vX.Y.Z
+```
+
+3. The release workflow builds the five targets, publishes the six packages with OIDC, and creates a GitHub Release with `.tar.gz` assets. The tag must point at the commit whose `Cargo.toml` version matches the tag (the workflow verifies this) and whose `release.yml` contains the OIDC publish steps; re-run the workflow from the Actions tab if needed.
 
 ## Roadmap
 
