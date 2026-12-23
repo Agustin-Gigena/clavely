@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --all-targets --all-features -- -D warnings
+      - name: Tests (default features)
+        run: cargo test
+      - name: Tests (test-keyring feature)
+        run: cargo test --features test-keyring
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Node syntax checks
+        run: |
+          node --check npm/clavely/bin/clavely.js
+          node --check scripts/set-npm-version.js
+      - name: Shell syntax checks
+        run: bash -n scripts/npm-platform-package.sh

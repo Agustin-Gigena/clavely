@@ -87,7 +87,10 @@ fn injects_secret_and_redacts_stdout() {
         &["API_KEY"],
     );
     assert_eq!(result.unwrap(), 0);
-    assert_eq!(String::from_utf8(sink.stdout).unwrap(), "[redacted:API_KEY]");
+    assert_eq!(
+        String::from_utf8(sink.stdout).unwrap(),
+        "[redacted:API_KEY]"
+    );
     assert!(sink.stderr.is_empty());
     assert_eq!(prompter.calls(), 0);
 }
@@ -160,14 +163,7 @@ fn unknown_secret_and_empty_requests_are_usage_errors() {
     );
     assert!(matches!(result, Err(RunError::Usage(_))));
 
-    let (result, _) = run(
-        &vault,
-        &cipher,
-        dir.path(),
-        &prompter,
-        &[],
-        &["API_KEY"],
-    );
+    let (result, _) = run(&vault, &cipher, dir.path(), &prompter, &[], &["API_KEY"]);
     assert!(matches!(result, Err(RunError::Usage(_))));
 }
 
@@ -184,7 +180,10 @@ fn duplicate_secret_names_are_deduplicated() {
         &["API_KEY", "API_KEY"],
     );
     assert_eq!(result.unwrap(), 0);
-    assert_eq!(String::from_utf8(sink.stdout).unwrap(), "[redacted:API_KEY]");
+    assert_eq!(
+        String::from_utf8(sink.stdout).unwrap(),
+        "[redacted:API_KEY]"
+    );
 }
 
 #[test]

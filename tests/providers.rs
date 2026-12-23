@@ -68,7 +68,10 @@ fn rejects_empty_field_values() {
 #[test]
 fn resolves_value_through_bw_binary() {
     let dir = tempfile::tempdir().unwrap();
-    let bw = fake_bw(&dir, r#"printf '%s' '{"login":{"password":"bw-secret-value"}}'"#);
+    let bw = fake_bw(
+        &dir,
+        r#"printf '%s' '{"login":{"password":"bw-secret-value"}}'"#,
+    );
     let value = resolve_bitwarden_with(&bw, "bw:My item", "session").unwrap();
     assert_eq!(&*value, "bw-secret-value");
 }

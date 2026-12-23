@@ -28,7 +28,11 @@ fn init_creates_vault_key_and_permissions() {
     {
         use std::os::unix::fs::PermissionsExt;
         let dir_mode = std::fs::metadata(&home).unwrap().permissions().mode() & 0o777;
-        let file_mode = std::fs::metadata(db_path(&home)).unwrap().permissions().mode() & 0o777;
+        let file_mode = std::fs::metadata(db_path(&home))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
         assert_eq!(dir_mode, 0o700);
         assert_eq!(file_mode, 0o600);
     }

@@ -1,6 +1,8 @@
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
-use rmcp::{schemars, tool, tool_handler, tool_router, ErrorData as McpError, ServerHandler, ServiceExt};
+use rmcp::{
+    schemars, tool, tool_handler, tool_router, ErrorData as McpError, ServerHandler, ServiceExt,
+};
 use serde::Deserialize;
 
 use crate::app::{self, App};
@@ -22,7 +24,9 @@ pub struct ClavelyServer;
 
 #[tool_router]
 impl ClavelyServer {
-    #[tool(description = "List stored secret names and descriptions. Secret values are never returned.")]
+    #[tool(
+        description = "List stored secret names and descriptions. Secret values are never returned."
+    )]
     fn list_secrets(&self) -> Result<CallToolResult, McpError> {
         match list_secrets_impl() {
             Ok(json) => Ok(CallToolResult::success(vec![ContentBlock::text(json)])),
@@ -30,7 +34,9 @@ impl ClavelyServer {
         }
     }
 
-    #[tool(description = "Run a shell command with the given secrets injected as environment variables. Output is redacted.")]
+    #[tool(
+        description = "Run a shell command with the given secrets injected as environment variables. Output is redacted."
+    )]
     fn run_command(
         &self,
         Parameters(params): Parameters<RunCommandParams>,

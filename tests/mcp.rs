@@ -35,7 +35,11 @@ fn mcp_exposes_two_tools_and_redacts_command_output() {
         .env("CLAVELY_HOME", home)
         .output()
         .unwrap();
-    assert!(out.status.success(), "init failed: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "init failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     let mut set = Command::new(bin())
         .args(["set", "API_KEY", "--description", "demo"])
@@ -51,7 +55,11 @@ fn mcp_exposes_two_tools_and_redacts_command_output() {
         .write_all(b"s3cr3t-value")
         .unwrap();
     let out = set.wait_with_output().unwrap();
-    assert!(out.status.success(), "set failed: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "set failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     let mut server = Command::new(bin())
         .arg("mcp")
@@ -98,7 +106,10 @@ fn mcp_exposes_two_tools_and_redacts_command_output() {
         .map(|t| t["name"].as_str().unwrap().to_string())
         .collect();
     names.sort();
-    assert_eq!(names, vec!["list_secrets".to_string(), "run_command".to_string()]);
+    assert_eq!(
+        names,
+        vec!["list_secrets".to_string(), "run_command".to_string()]
+    );
 
     send(
         &mut stdin,

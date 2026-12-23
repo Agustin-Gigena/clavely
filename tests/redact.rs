@@ -1,7 +1,9 @@
 use clavely::redact::Redactor;
 
 fn pairs(v: &[(&str, &str)]) -> Vec<(String, String)> {
-    v.iter().map(|(n, s)| (n.to_string(), s.to_string())).collect()
+    v.iter()
+        .map(|(n, s)| (n.to_string(), s.to_string()))
+        .collect()
 }
 
 fn run(redactor: &mut Redactor, chunks: &[&[u8]]) -> Vec<u8> {
@@ -17,7 +19,10 @@ fn run(redactor: &mut Redactor, chunks: &[&[u8]]) -> Vec<u8> {
 fn replaces_simple_value() {
     let mut r = Redactor::new(&pairs(&[("API_KEY", "s3cr3t")]));
     let out = run(&mut r, &[b"token: s3cr3t!\n"]);
-    assert_eq!(String::from_utf8(out).unwrap(), "token: [redacted:API_KEY]!\n");
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "token: [redacted:API_KEY]!\n"
+    );
 }
 
 #[test]

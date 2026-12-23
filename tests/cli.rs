@@ -61,7 +61,11 @@ fn full_local_flow_redacts_and_lists_only_two_fields() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
 
-    let out = run_cli(home, &["init", "--storage", "local", "--default-approval", "auto"], None);
+    let out = run_cli(
+        home,
+        &["init", "--storage", "local", "--default-approval", "auto"],
+        None,
+    );
     assert!(out.status.success(), "init failed: {}", stderr(&out));
 
     let out = run_cli(
@@ -84,7 +88,15 @@ fn full_local_flow_redacts_and_lists_only_two_fields() {
 
     let out = run_cli(
         home,
-        &["run", "--with", "API_KEY", "--", "sh", "-c", "printf %s \"$API_KEY\""],
+        &[
+            "run",
+            "--with",
+            "API_KEY",
+            "--",
+            "sh",
+            "-c",
+            "printf %s \"$API_KEY\"",
+        ],
         None,
     );
     assert!(out.status.success(), "run failed: {}", stderr(&out));
@@ -116,7 +128,11 @@ fn non_interactive_init_requires_flags() {
 fn set_rejects_empty_values_and_invalid_names() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
-    run_cli(home, &["init", "--storage", "local", "--default-approval", "auto"], None);
+    run_cli(
+        home,
+        &["init", "--storage", "local", "--default-approval", "auto"],
+        None,
+    );
 
     let out = run_cli(home, &["set", "EMPTY_KEY"], Some(b""));
     assert_eq!(out.status.code(), Some(2));
@@ -131,7 +147,11 @@ fn set_rejects_empty_values_and_invalid_names() {
 fn ask_without_tty_denies_and_does_not_execute() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
-    run_cli(home, &["init", "--storage", "local", "--default-approval", "ask"], None);
+    run_cli(
+        home,
+        &["init", "--storage", "local", "--default-approval", "ask"],
+        None,
+    );
     let out = run_cli(home, &["set", "API_KEY"], Some(b"value"));
     assert!(out.status.success(), "set failed: {}", stderr(&out));
 
@@ -139,7 +159,15 @@ fn ask_without_tty_denies_and_does_not_execute() {
     let command = format!("touch '{}'", marker.display());
     let out = run_cli_env(
         home,
-        &["run", "--with", "API_KEY", "--", "sh", "-c", command.as_str()],
+        &[
+            "run",
+            "--with",
+            "API_KEY",
+            "--",
+            "sh",
+            "-c",
+            command.as_str(),
+        ],
         None,
         &[("CLAVELY_TEST_NO_TTY", "1")],
     );
@@ -156,7 +184,13 @@ fn init_with_bitwarden_requires_bw_and_session() {
     let home = dir.path().join("home-no-bw");
     let out = run_cli_env(
         &home,
-        &["init", "--storage", "bitwarden", "--default-approval", "ask"],
+        &[
+            "init",
+            "--storage",
+            "bitwarden",
+            "--default-approval",
+            "ask",
+        ],
         None,
         &[("PATH", no_bw.to_str().unwrap())],
     );
@@ -168,7 +202,13 @@ fn init_with_bitwarden_requires_bw_and_session() {
     let home = dir.path().join("home-no-session");
     let out = run_cli_env(
         &home,
-        &["init", "--storage", "bitwarden", "--default-approval", "ask"],
+        &[
+            "init",
+            "--storage",
+            "bitwarden",
+            "--default-approval",
+            "ask",
+        ],
         None,
         &[("PATH", bin_dir.to_str().unwrap())],
     );
@@ -196,7 +236,13 @@ exit 1"#;
 
     let out = run_cli_env(
         &home,
-        &["init", "--storage", "bitwarden", "--default-approval", "auto"],
+        &[
+            "init",
+            "--storage",
+            "bitwarden",
+            "--default-approval",
+            "auto",
+        ],
         None,
         &[("PATH", path_env.as_str()), ("BW_SESSION", "test-session")],
     );
@@ -212,7 +258,15 @@ exit 1"#;
 
     let out = run_cli_env(
         &home,
-        &["run", "--with", "API_KEY", "--", "sh", "-c", "printf %s \"$API_KEY\""],
+        &[
+            "run",
+            "--with",
+            "API_KEY",
+            "--",
+            "sh",
+            "-c",
+            "printf %s \"$API_KEY\"",
+        ],
         None,
         &[("PATH", path_env.as_str()), ("BW_SESSION", "test-session")],
     );

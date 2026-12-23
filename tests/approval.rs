@@ -92,7 +92,11 @@ fn ask_without_terminal_is_denied() {
     ));
     assert_eq!(prompter.calls(), 1);
     assert!(!vault
-        .has_grant("/p", "API_KEY", &command_fingerprint(Path::new("/p"), "curl x"))
+        .has_grant(
+            "/p",
+            "API_KEY",
+            &command_fingerprint(Path::new("/p"), "curl x")
+        )
         .unwrap());
 }
 
@@ -141,7 +145,11 @@ fn deny_does_not_store_grant() {
         Err(ApprovalError::Denied)
     ));
     assert!(!vault
-        .has_grant("/p", "API_KEY", &command_fingerprint(Path::new("/p"), "cmd"))
+        .has_grant(
+            "/p",
+            "API_KEY",
+            &command_fingerprint(Path::new("/p"), "cmd")
+        )
         .unwrap());
 }
 

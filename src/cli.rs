@@ -255,7 +255,9 @@ fn cmd_init(
     let home = app::home_dir();
     let store = keystore::default_keystore(&home);
     let app = App::init(&home, store.as_ref()).map_err(map_app_error)?;
-    app.vault.save_settings(&settings).map_err(map_vault_error)?;
+    app.vault
+        .save_settings(&settings)
+        .map_err(map_vault_error)?;
     println!("clavely initialized at {}", home.display());
     Ok(0)
 }

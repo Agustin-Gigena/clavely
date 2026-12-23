@@ -86,7 +86,10 @@ fn approval_update_and_removal_cascade_grants() {
         .unwrap();
     assert!(vault.set_approval("API_KEY", Approval::Auto).unwrap());
     assert!(!vault.set_approval("NOPE", Approval::Auto).unwrap());
-    assert_eq!(vault.get("API_KEY").unwrap().unwrap().approval, Approval::Auto);
+    assert_eq!(
+        vault.get("API_KEY").unwrap().unwrap().approval,
+        Approval::Auto
+    );
 
     vault.add_grant("/proj", "API_KEY", b"hash").unwrap();
     assert!(vault.has_grant("/proj", "API_KEY", b"hash").unwrap());

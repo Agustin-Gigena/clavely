@@ -193,13 +193,13 @@ impl Vault {
 
     pub fn upsert(&self, secret: &NewSecret) -> Result<(), VaultError> {
         validate_secret_name(&secret.name)?;
-        let (source, value_enc, bw_ref): (Source, Option<&[u8]>, Option<&str>) =
-            match &secret.value {
-                SecretValue::Local(blob) => (Source::Local, Some(blob.as_slice()), None),
-                SecretValue::Bitwarden(reference) => {
-                    (Source::Bitwarden, None, Some(reference.as_str()))
-                }
-            };
+        let (source, value_enc, bw_ref): (Source, Option<&[u8]>, Option<&str>) = match &secret.value
+        {
+            SecretValue::Local(blob) => (Source::Local, Some(blob.as_slice()), None),
+            SecretValue::Bitwarden(reference) => {
+                (Source::Bitwarden, None, Some(reference.as_str()))
+            }
+        };
         self.with_write_tx(|conn| {
             conn.execute(
                 "INSERT INTO secrets (name, description, source, value_enc, bw_ref)
@@ -258,8 +258,7 @@ impl Vault {
                     let value_enc: Option<Vec<u8>> = row.get(3)?;
                     let bw_ref: Option<String> = row.get(4)?;
                     let approval_raw: String = row.get(5)?;
-                    let source =
-                        Source::parse(&source_raw).ok_or(rusqlite::Error::InvalidQuery)?;
+                    let source = Source::parse(&source_raw).ok_or(rusqlite::Error::InvalidQuery)?;
                     let approval =
                         Approval::parse(&approval_raw).ok_or(rusqlite::Error::InvalidQuery)?;
                     let value = match source {
@@ -298,7 +297,12 @@ impl Vault {
         })
     }
 
-    pub fn has_grant(&self, project: &str, name: &str, command_hash: &[u8]) -> Result<bool, VaultError> {
+    pub fn has_grant(
+        &self,
+        project: &str,
+        name: &str,
+        command_hash: &[u8],
+    ) -> Result<bool, VaultError> {
         let count: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM grants WHERE project = ?1 AND name = ?2 AND command_hash = ?3",
             params![project, name, command_hash],
@@ -307,7 +311,12 @@ impl Vault {
         Ok(count > 0)
     }
 
-    pub fn add_grant(&self, project: &str, name: &str, command_hash: &[u8]) -> Result<(), VaultError> {
+    pub fn add_grant(
+        &self,
+        project: &str,
+        name: &str,
+        command_hash: &[u8],
+    ) -> Result<(), VaultError> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
@@ -348,11 +357,21 @@ impl Vault {
         let entries = [
             (
                 "local_enabled",
-                if settings.local_enabled { "true" } else { "false" }.to_string(),
+                if settings.local_enabled {
+                    "true"
+                } else {
+                    "false"
+                }
+                .to_string(),
             ),
             (
                 "bitwarden_enabled",
-                if settings.bitwarden_enabled { "true" } else { "false" }.to_string(),
+                if settings.bitwarden_enabled {
+                    "true"
+                } else {
+                    "false"
+                }
+                .to_string(),
             ),
             (
                 "default_source",
