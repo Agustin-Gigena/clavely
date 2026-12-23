@@ -109,7 +109,7 @@ jobs:
           install_binary darwin-arm64 artifacts/clavely-darwin-arm64 clavely
           install_binary win32-x64 artifacts/clavely-win32-x64.exe clavely.exe
       - name: Publish package
-        run: npm publish npm/clavely --access public
+        run: npm publish ./npm/clavely --access public
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
