@@ -1,0 +1,26 @@
+{
+  "name": "clavely",
+  "version": "0.1.0",
+  "description": "Secret broker for coding agents: inject secrets into commands and redact their values from output.",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Agustin-Gigena/clavely.git"
+  },
+  "bin": {
+    "clavely": "bin/clavely.js"
+  },
+  "files": [
+    "bin/clavely.js"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {
+    "@clavely/linux-x64": "0.1.0",
+    "@clavely/linux-arm64": "0.1.0",
+    "@clavely/darwin-x64": "0.1.0",
+    "@clavely/darwin-arm64": "0.1.0",
+    "@clavely/win32-x64": "0.1.0"
+  }
+}
