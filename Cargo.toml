@@ -16,7 +16,7 @@ dirs = "5"
 hex = "0.4"
 keyring = "2"
 rand = "0.8"
-rmcp = { version = "3", features = ["server"] }
+rmcp = { version = "3", features = ["server", "transport-io"] }
 rpassword = "7"
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

@@ -3,6 +3,7 @@ pub mod approval;
 pub mod cli;
 pub mod crypto;
 pub mod keystore;
+pub mod mcp;
 pub mod providers;
 pub mod redact;
 pub mod run;

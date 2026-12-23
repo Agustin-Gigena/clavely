@@ -86,6 +86,8 @@ enum Commands {
     },
     /// Print the agent skill (SKILL.md) to stdout
     Skill,
+    /// Run the MCP server over stdio
+    Mcp,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -141,6 +143,7 @@ pub fn run<I: IntoIterator<Item = String>>(args: I) -> Result<i32, CliError> {
         Commands::Rm { name } => cmd_rm(&name),
         Commands::Run { with, command } => cmd_run(&with, &command),
         Commands::Skill => cmd_skill(),
+        Commands::Mcp => cmd_mcp(),
     }
 }
 
@@ -398,5 +401,10 @@ fn cmd_run(with: &[String], command: &[String]) -> Result<i32, CliError> {
 
 fn cmd_skill() -> Result<i32, CliError> {
     print!("{}", crate::skill::SKILL_MD);
+    Ok(0)
+}
+
+fn cmd_mcp() -> Result<i32, CliError> {
+    crate::mcp::serve().map_err(|e| CliError::new(2, e.to_string()))?;
     Ok(0)
 }
