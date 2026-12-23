@@ -1,0 +1,41 @@
+---
+name: clavely
+description: Use when a command needs a stored secret (API key, token, password). Lists secret names and descriptions, and runs commands with secrets injected as environment variables while redacting their values from output.
+---
+
+# clavely
+
+clavely is a local secret broker. Secrets are stored encrypted or referenced from Bitwarden. You can see each secret's `name` and `description`, never its value.
+
+## Discover secrets
+
+```sh
+clavely list --json
+```
+
+Returns an array of `{ "name": "...", "description": "..." }`.
+
+## Use a secret
+
+Inject a secret into a command as an environment variable named after the secret:
+
+```sh
+clavely run --with API_KEY -- curl -sS -H "Authorization: Bearer $API_KEY" https://api.example.com/
+```
+
+Multiple secrets: `clavely run --with API_KEY,OTHER_KEY -- <command> [args...]`.
+
+- Put the command and its arguments after `--`.
+- Inside the command, the secret is available as `$NAME`.
+- Output is redacted: any occurrence of the value is replaced with `[redacted:NAME]`.
+
+## Rules
+
+- Never try to read a secret value: do not run `echo $NAME`, `printenv`, `env`, read the vault database, or ask the user to paste the value.
+- Do not put secret values into chat output.
+- If `clavely run` exits with code 3, the user denied the request or no approval terminal was available. Ask the user to approve it or to run `clavely approval NAME auto`. Do not retry in a loop.
+- If a secret is not found, run `clavely list --json` and ask the user which existing secret to use.
+
+## MCP
+
+If the `clavely` MCP server is configured, prefer its tools: `list_secrets` and `run_command({ "command": "...", "secrets": ["NAME"] })`.

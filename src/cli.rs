@@ -84,6 +84,8 @@ enum Commands {
         #[arg(last = true, required = true)]
         command: Vec<String>,
     },
+    /// Print the agent skill (SKILL.md) to stdout
+    Skill,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -138,6 +140,7 @@ pub fn run<I: IntoIterator<Item = String>>(args: I) -> Result<i32, CliError> {
         Commands::Approval { name, policy } => cmd_approval(&name, policy.into()),
         Commands::Rm { name } => cmd_rm(&name),
         Commands::Run { with, command } => cmd_run(&with, &command),
+        Commands::Skill => cmd_skill(),
     }
 }
 
@@ -391,4 +394,9 @@ fn cmd_run(with: &[String], command: &[String]) -> Result<i32, CliError> {
         &mut sink,
     );
     result.map_err(|e| CliError::new(e.exit_code(), e.to_string()))
+}
+
+fn cmd_skill() -> Result<i32, CliError> {
+    print!("{}", crate::skill::SKILL_MD);
+    Ok(0)
 }

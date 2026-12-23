@@ -219,3 +219,14 @@ exit 1"#;
     assert!(out.status.success(), "run failed: {}", stderr(&out));
     assert_eq!(String::from_utf8(out.stdout).unwrap(), "[redacted:API_KEY]");
 }
+
+#[test]
+fn skill_prints_frontmatter_and_usage() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run_cli(dir.path(), &["skill"], None);
+    assert!(out.status.success(), "skill failed: {}", stderr(&out));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.starts_with("---\nname: clavely\n"));
+    assert!(text.contains("clavely run --with"));
+    assert!(text.contains("clavely list --json"));
+}
