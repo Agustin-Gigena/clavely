@@ -10,6 +10,7 @@ This guide covers installation, daily use, approval rules, Bitwarden, agent inte
 - [First-time setup](#first-time-setup)
 - [Storing secrets](#storing-secrets)
 - [Listing and removing secrets](#listing-and-removing-secrets)
+- [Folders, owner auth, and scoped API keys](#folders-owner-auth-and-scoped-api-keys)
 - [Running commands with secrets](#running-commands-with-secrets)
 - [Approval and grants](#approval-and-grants)
 - [Bitwarden](#bitwarden)
@@ -51,16 +52,19 @@ Run `clavely init`:
 clavely init
 ```
 
-When stdin is a terminal, `clavely init` asks two questions:
+When stdin is a terminal, `clavely init` asks for:
 
 1. **Storage**: `local`, `bitwarden`, or `both`.
 2. **Default approval policy**: `ask` (recommended) or `auto`.
+3. **Owner password**: entered twice with hidden input on `/dev/tty`; it must be at least 12 characters. Only an Argon2id hash is stored.
 
-For scripts and non-interactive shells, pass both flags:
+For scripts, pass the storage and approval flags to skip the first two questions; setting the owner password still requires a terminal:
 
 ```sh
 clavely init --storage local --default-approval ask
 ```
+
+Vaults created by v0.1 migrate automatically to schema v2 when first opened. They have no owner password yet; the next owner command (for example `clavely set`, `clavely owner passwd`, or `clavely key create`) prompts to set one before continuing.
 
 Storage modes:
 
@@ -120,6 +124,63 @@ clavely set WEBHOOK --from-bw "Deploy/Webhook Secret"
 
 The field after `/` is optional and defaults to `password`. Supported fields are `password`, `username`, `notes`, or the name of a custom field on the Bitwarden item. See [Bitwarden](#bitwarden) for prerequisites.
 
+## Folders, owner auth, and scoped API keys
+
+Secrets can be organized into folders. Folder paths are relative, may be nested, and use segments of letters, digits, `.`, `_`, and `-`; `/` means the root folder.
+
+```sh
+clavely set DEPLOY_TOKEN --folder work/clients/acme --description "Acme deploy token"
+clavely move DEPLOY_TOKEN work
+clavely folders --json
+clavely list --folder work
+```
+
+A secret is always in exactly one folder (root when `--folder` is omitted). `--folder` on `list` matches that folder and its descendants.
+
+### Owner password
+
+The owner password protects owner-only commands: `set`, `move`, `folders`, `approval`, `rm`, `owner`, and `key`. It is prompted interactively on `/dev/tty`; it is never read from argv or an environment variable. Set or change it with:
+
+```sh
+clavely owner passwd
+```
+
+Changing an existing password first verifies the current password. The password authenticates the owner; it does not replace the OS keyring master key.
+
+### API keys
+
+Agents and automation use scoped API keys instead of the owner password. Keys have the form `clv_` followed by 64 lowercase hex characters. The raw token is printed once at creation; only its SHA-256 hash is stored in the vault.
+
+```sh
+clavely key create agent-cursor --folder work --secret OPENAI_API_KEY
+```
+
+Copy the printed token immediately and set it for the agent:
+
+```sh
+export CLAVELY_API_KEY='clv_...'
+```
+
+Or put it in the MCP server's `env` configuration. A key needs at least one `--secret` or `--folder` grant; repeatable flags accumulate. A folder grant covers that folder, all descendant folders, and secrets added to them later. A secret grant covers that secret by name.
+
+Manage keys (owner authentication required):
+
+```sh
+clavely key list [--json]
+clavely key grant agent-cursor --folder work/clients
+clavely key revoke agent-cursor --secret OPENAI_API_KEY
+clavely key delete agent-cursor
+```
+
+Authentication rules:
+
+- Owner commands require the owner password on `/dev/tty` and fail if `CLAVELY_API_KEY` is set. Do not export an agent key in an interactive owner shell.
+- `list`, `run`, and `mcp` accept either the owner password or a valid `CLAVELY_API_KEY`. With a key, only granted secrets are visible; ungranted names are omitted from `list` and rejected by `run`.
+- There is no unauthenticated mode: without a credential, `list`, `run`, and `mcp` fail (exit code `2` or MCP server startup error).
+- A key scope never changes approval policy: an `ask` secret still requires approval on `/dev/tty` (or an existing grant).
+- `CLAVELY_API_KEY` is removed from child process environments in both CLI `run` and MCP `run_command`.
+- `clavely list --json` and MCP `list_secrets` still return only `{ "name", "description" }`; values, raw tokens, and hashes are never returned.
+
 ## Listing and removing secrets
 
 List names and descriptions:
@@ -129,7 +190,7 @@ clavely list
 clavely list --json
 ```
 
-`clavely list` prints `name` and, when present, `description`. `--json` prints an array of objects with only `name` and `description`:
+`clavely list` prints `name` and, when present, `description`, optionally filtered by `--folder` (the folder and its descendants). `--json` prints an array of objects with only `name` and `description`, including when authenticated with a scoped API key:
 
 ```json
 [
@@ -278,18 +339,23 @@ clavely run --with DEPLOY_TOKEN -- sh -c 'deploy-tool --token "$DEPLOY_TOKEN" "$
 - `list_secrets()` returns the same `{ name, description }` list as `clavely list --json`.
 - `run_command({ "command": "...", "secrets": ["NAME"] })` runs the command with the selected secrets injected as environment variables and returns `{ "stdout", "stderr", "exit_code" }` with secret values redacted.
 
-Example MCP client configuration:
+Example MCP client configuration with a user-supplied scoped key:
 
 ```json
 {
   "mcpServers": {
     "clavely": {
       "command": "clavely",
-      "args": ["mcp"]
+      "args": ["mcp"],
+      "env": {
+        "CLAVELY_API_KEY": "<user-supplied scoped clv_... key>"
+      }
     }
   }
 }
 ```
+
+`clavely mcp` authenticates from `CLAVELY_API_KEY` if set; otherwise it requires the owner password interactively on `/dev/tty` at startup. There is no unauthenticated mode. With a key, every tool request revalidates the key and its scopes, so revoking a grant or deleting a key takes effect immediately. `CLAVELY_API_KEY` is not passed to the child command.
 
 The `command` is run through `sh -c` on Unix and `cmd /C` on Windows. Standard input for the command is closed, and output is captured and returned after the command finishes (there is no streaming in the MCP tool). Because the tool returns only after the child exits, approval prompts still go to the user's terminal; if no terminal is available and a secret needs approval, the call fails instead of bypassing approval.
 
@@ -311,9 +377,11 @@ Practical limits in v1:
 
 - The OS keyring is required. Headless environments without a Secret Service (or equivalent) are not supported in v1, and there is no passphrase fallback.
 - `ask` secrets cannot be used without a terminal unless a grant exists or the policy is `auto`.
+- Owner commands require an interactive terminal for the owner password; only read operations and `run`/`mcp` support `CLAVELY_API_KEY`.
 - Bitwarden resolution requires `BW_SESSION` and the `bw` CLI on every use.
 - MCP `run_command` buffers output until the command finishes.
 - There is no command to export a secret or to change storage mode after initialization; plan your backup and storage choice before storing values.
+- Losing the owner password does not lose stored values, but it blocks owner commands until the vault is restored from backup; there is no password reset without a backup.
 
 Back up the vault file and the master keyring entry together. A copied `vault.db` without the keyring entry is unreadable, and deleting the keyring entry permanently loses local secret values.
 
@@ -321,14 +389,22 @@ Back up the vault file and the master keyring entry together. A copied `vault.db
 
 | Command | Description |
 | --- | --- |
-| `clavely init [--storage local\|bitwarden\|both] [--default-approval ask\|auto]` | Create the vault and master key. Interactive with a TTY; both flags are required without one. |
-| `clavely set NAME [--description TEXT] [--approval ask\|auto] [--from-bw "item[/field]"] [--local]` | Create or replace a secret. Local values come from a hidden terminal prompt or stdin. |
-| `clavely list [--json]` | Print secret names and descriptions only. |
+| `clavely init [--storage local\|bitwarden\|both] [--default-approval ask\|auto]` | Create the vault and master key, and set the owner password (12+ chars on `/dev/tty`). Interactive with a TTY; the two flags are required without one. |
+| `clavely owner passwd` | Set or change the owner password (verifies the current password first). |
+| `clavely set NAME [--description TEXT] [--approval ask\|auto] [--from-bw "item[/field]"] [--local] [--folder PATH]` | Create or replace a secret. Local values come from a hidden terminal prompt or stdin. |
+| `clavely list [--json] [--folder PATH]` | Print secret names and descriptions only, optionally within a folder subtree. |
+| `clavely move NAME PATH` | Move a secret to a folder (`/` for root). |
+| `clavely folders [--json]` | Show folders and their direct secrets. |
 | `clavely approval NAME ask\|auto` | Change a secret's approval policy. |
 | `clavely rm NAME` | Remove a secret, its policy, and its grants. |
-| `clavely run --with A,B -- COMMAND [ARGS...]` | Run a command with secrets injected as environment variables; redact output; return the child's exit code. |
+| `clavely run --with A,B -- COMMAND [ARGS...]` | Run a command with secrets injected as environment variables; redact output; return the child's exit code. Requires owner auth or a scoped API key. |
+| `clavely key create NAME [--secret S]... [--folder F]...` | Create a scoped API key and print the `clv_...` token once. |
+| `clavely key list [--json]` | List API key names and grants (no tokens or hashes). |
+| `clavely key grant NAME [--secret S]... [--folder F]...` | Add secret and folder grants. |
+| `clavely key revoke NAME [--secret S]... [--folder F]...` | Remove secret and folder grants. |
+| `clavely key delete NAME` | Delete an API key. |
 | `clavely skill` | Print the agent skill (`SKILL.md`) to stdout. |
-| `clavely mcp` | Run the MCP server over stdio. |
+| `clavely mcp` | Run the MCP server over stdio. Requires `CLAVELY_API_KEY` or owner auth. |
 
 Exit codes:
 
@@ -336,7 +412,7 @@ Exit codes:
 | --- | --- |
 | `0` | Success. For `clavely run`, the child process exited 0. |
 | Child's code | For `clavely run`, the child's own exit code is passed through. |
-| `2` | Usage, configuration, I/O, or unknown-secret error. |
+| `2` | Usage, configuration, auth, scope, I/O, or unknown-secret error. |
 | `3` | Denied by the user, or approval required with no terminal available. |
 | `4` | Secret resolution failure, such as Bitwarden unavailable, locked, or item/field not found. |
 | `5` | Keyring, encryption, or vault failure. |
@@ -346,6 +422,11 @@ Exit codes:
 | Symptom | Likely cause and fix |
 | --- | --- |
 | `clavely is not initialized` | Run `clavely init` first, or check `CLAVELY_HOME` if you relocated the vault. |
+| `owner authentication requires a terminal` | Owner commands need interactive input on `/dev/tty`. Run them in a terminal, or authenticate agents with `CLAVELY_API_KEY`. |
+| `owner authentication failed` | Wrong owner password. Retry interactively; use `clavely owner passwd` to change it. |
+| `this command requires owner access (unset CLAVELY_API_KEY)` | An owner command was run with `CLAVELY_API_KEY` set. Unset it in the interactive shell and retry. |
+| `invalid API key` | `CLAVELY_API_KEY` is malformed, unknown, or was deleted. Create a new key with `clavely key create` and update the environment. |
+| `unknown secret: NAME` with a key | The name is not granted to that key (or does not exist). Run `clavely list --json` with the same key and use a visible name. |
 | `master key missing from the key store` | The OS keyring entry (`clavely` / `master-key`) is missing or unavailable. Restore the keyring entry or re-initialize a new vault; stored local values cannot be decrypted without it. |
 | `system keyring error` | No usable OS keyring or a locked keyring. Unlock the keyring/Secret Service and retry. |
 | `denied by user or no terminal available` / exit code 3 | An `ask` secret needs approval in a terminal, or the user denied it. Approve it, add a grant by running in a TTY with `remember`, or use `clavely approval NAME auto` when appropriate. |
@@ -364,4 +445,4 @@ Remove the npm package:
 npm uninstall -g clavely
 ```
 
-Your vault and keyring entry are not removed automatically. To delete all clavely data, remove the vault directory (for example `~/.config/clavely`) and the `clavely` / `master-key` entry from your OS keyring. Deleting the keyring entry makes existing local secrets unrecoverable, so do this only if you intend to erase the vault.
+Your vault and keyring entry are not removed automatically. To delete all clavely data, remove the vault directory (for example `~/.config/clavely`) and the `clavely` / `master-key` entry from your OS keyring. Deleting the keyring entry makes existing local secrets unrecoverable, so do this only if you intend to erase the vault. Also unset `CLAVELY_API_KEY` wherever you configured it, and delete or revoke any keys you created.

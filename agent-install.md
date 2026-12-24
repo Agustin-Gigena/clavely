@@ -7,7 +7,8 @@ Install clavely (a local secret broker CLI for coding agents) in the harness you
 
 ## Constraints
 
-- Do not initialize a vault, create or remove secrets, ask the user for secret values, or print any secret value. The user must run `clavely init` and store secrets themselves after installation.
+- Do not initialize a vault, set the owner password, create API keys, create or remove secrets, ask the user for secret values, or print any credential. The user must run `clavely init`, store secrets, and create their own scoped API key themselves after installation.
+- Never generate, print, or store an API key. When a key is referenced in configuration, use a placeholder or describe that the user supplies `CLAVELY_API_KEY`; do not fill in a real value.
 - Do not change approval settings or use `clavely approval ... auto`.
 - Preserve all unrelated settings, skills, and MCP servers. Do not overwrite or reformat files more than the change requires.
 - Do not guess harness config locations. Find the harness's documented/user configuration by inspecting the environment and its existing config. If you cannot determine the harness's skill directory or MCP config, stop and report exactly what is missing instead of writing config somewhere random.
@@ -41,14 +42,17 @@ Install clavely (a local secret broker CLI for coding agents) in the harness you
 2. Add or replace only the server named `clavely`; preserve every other server and setting. The server is a local stdio server:
    - command: the resolved `clavely` path from step 1 (or `clavely` if the harness inherits PATH)
    - arguments: `["mcp"]`
-   - no environment variables or tokens are required
+   - set `CLAVELY_API_KEY` in the server's `env` to the scoped key the user supplies; never generate or print one
 3. For a generic MCP JSON config (adapt to the harness's actual format if it differs), the entry is:
    ```json
    {
      "mcpServers": {
        "clavely": {
-         "command": "/absolute/path/to/clavely",
-         "args": ["mcp"]
+        "command": "/absolute/path/to/clavely",
+        "args": ["mcp"],
+        "env": {
+          "CLAVELY_API_KEY": "<user-supplied scoped key, e.g. clv_...>"
+        }
        }
      }
    }
@@ -66,5 +70,10 @@ Install clavely (a local secret broker CLI for coding agents) in the harness you
    - the exact MCP config file or command changed and the entry added;
    - verification results and any step that could not be performed;
    - any restart/reload the user must do for the harness to pick up the skill and MCP server.
-4. Finish by telling the user that initialization and secret storage are manual next steps: run `clavely init`, then store secrets (see `docs/USER_GUIDE.md` in the clavely repository); do not do this for them. Mention that agent use of `ask` secrets will prompt on their terminal for approval.
+4. Finish by telling the user that initialization, passwords, keys, and secret storage are manual next steps and that you have not created them. Tell the user to:
+   - run `clavely init` and choose their owner password (12+ characters) when prompted;
+   - store secrets with `clavely set ...` (see `docs/USER_GUIDE.md` in the clavely repository);
+   - create a scoped API key for this harness with `clavely key create <name> [--folder <path>] [--secret NAME]`;
+   - set the resulting `CLAVELY_API_KEY` in the harness's MCP server `env` configuration (never paste it into chat or files in the repository).
+   Mention that agent use of `ask` secrets will prompt on their terminal for approval, and that until a key is configured, `clavely list`/`run`/`mcp` require owner authentication.
 ````

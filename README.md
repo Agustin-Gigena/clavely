@@ -23,6 +23,7 @@
 - **Values stay out of the model context.** Secrets are `{ name, value, description }`; agents can list only `name` and `description`. There is no command, tool, or flag that prints a value.
 - **Built for agent harnesses.** A small Rust CLI, a skill that teaches safe usage, and a two-tool stdio MCP server: `list_secrets` and `run_command`.
 - **Approval is the default.** `ask` secrets require confirmation on `/dev/tty`; a remembered grant is bound to the project root, secret name, and SHA-256 fingerprint of the exact command.
+- **Scoped access for agents.** Owner commands use an interactive owner password on `/dev/tty`; agents use `CLAVELY_API_KEY` keys limited to granted secrets or folder subtrees. Folder grants include descendants and future secrets. Child processes never see `CLAVELY_API_KEY`.
 - **Local-first, with live vault references.** Encrypt values locally with XChaCha20-Poly1305 and an OS keyring, or store a `bw:item[/field]` reference that resolves from Bitwarden on every run.
 
 > To let a coding agent install the CLI, skill, and MCP server into its own harness, paste the prompt from [agent-install.md](agent-install.md).
@@ -42,7 +43,8 @@ npm install -g clavely
 
 ```sh
 clavely init
-# choose storage: local / bitwarden / both, and default approval: ask (recommended) / auto
+# choose storage: local / bitwarden / both, default approval: ask (recommended) / auto,
+# and an owner password of at least 12 characters
 
 printf '%s' 'sk-...' | clavely set OPENAI_API_KEY --description "OpenAI API key"
 clavely list --json
@@ -50,7 +52,31 @@ clavely list --json
 clavely run --with OPENAI_API_KEY -- sh -c 'curl -sS https://api.openai.com/v1/models -H "Authorization: Bearer $OPENAI_API_KEY"'
 ```
 
-With a TTY, `clavely set NAME` prompts for the value with hidden input instead of reading stdin. Values are never passed as command-line arguments or written to shell history.
+With a TTY, `clavely init` asks for the owner password twice with hidden input, and `clavely set NAME` prompts for the value with hidden input instead of reading stdin. Values and passwords are never passed as command-line arguments or written to shell history.
+
+Owner commands (`set`, `move`, `folders`, `approval`, `rm`, `key`, `owner passwd`) require interactive owner authentication on `/dev/tty` and refuse to run while `CLAVELY_API_KEY` is set. `list`, `run`, and `mcp` accept either the owner password or a scoped API key; without either credential they fail.
+
+### Folders and scoped API keys
+
+Organize secrets into folders and grant an agent access to a subtree:
+
+```sh
+clavely set DEPLOY_TOKEN --folder work/clients/acme --description "Acme deploy token"
+clavely move DEPLOY_TOKEN work
+clavely folders --json
+clavely list --folder work
+
+clavely key create agent-cursor --folder work --secret OPENAI_API_KEY
+# copy the printed clv_... token now; it is shown once and only its hash is stored
+
+export CLAVELY_API_KEY='clv_...'
+clavely list --json        # only granted secrets, still { name, description }
+clavely run --with DEPLOY_TOKEN -- sh -c 'deploy-tool --token "$DEPLOY_TOKEN"'
+```
+
+A folder grant covers secrets in that folder and all descendants, including secrets added later. Repeat `--folder` and `--secret` to accumulate grants. `clavely key list`, `key grant`, `key revoke`, and `key delete` manage keys and scopes. The CLI and MCP server strip `CLAVELY_API_KEY` from child processes, and `list --json` never returns values or tokens.
+
+If you set `CLAVELY_API_KEY` for an agent, do not keep it in your own interactive shell when using owner commands; unset it or use the MCP server's `env` configuration instead.
 
 ### Bitwarden
 
@@ -88,18 +114,23 @@ If `clavely` is already on your `PATH`, `clavely skill > ~/.agents/skills/clavel
 - `list_secrets` → `[{ "name", "description" }]`
 - `run_command({ "command", "secrets" })` → `{ "stdout", "stderr", "exit_code" }` (redacted)
 
-Example client configuration:
+Example client configuration with a scoped key supplied by the user:
 
 ```json
 {
   "mcpServers": {
     "clavely": {
       "command": "clavely",
-      "args": ["mcp"]
+      "args": ["mcp"],
+      "env": {
+        "CLAVELY_API_KEY": "<user-supplied scoped clv_... key>"
+      }
     }
   }
 }
 ```
+
+Without `CLAVELY_API_KEY`, `clavely mcp` requires interactive owner authentication on `/dev/tty` at startup; there is no unauthenticated mode. With a key, only its granted secrets are visible.
 
 There is no tool to read a value. Approval prompts go to `/dev/tty`; if no terminal is available and the secret requires approval, the tool returns an error.
 
@@ -107,16 +138,26 @@ There is no tool to read a value. Approval prompts go to `/dev/tty`; if no termi
 
 | Command | Description |
 | --- | --- |
-| `clavely init [--storage local\|bitwarden\|both] [--default-approval ask\|auto]` | Create the vault and master key. Interactive when stdin is a TTY; flags are required otherwise. |
-| `clavely set NAME [--description TEXT] [--approval ask\|auto] [--from-bw "item[/field]"] [--local]` | Create or replace a secret. Local values come from a hidden prompt or stdin. |
-| `clavely list [--json]` | List only `name` and `description`. |
+| `clavely init [--storage local\|bitwarden\|both] [--default-approval ask\|auto]` | Create the vault and master key, and set the owner password (12+ chars, hidden prompt). Interactive when stdin is a TTY; flags are required otherwise. |
+| `clavely owner passwd` | Set or change the owner password (verifies the current one first). |
+| `clavely set NAME [--description TEXT] [--approval ask\|auto] [--from-bw "item[/field]"] [--local] [--folder PATH]` | Create or replace a secret. Local values come from a hidden prompt or stdin. |
+| `clavely list [--json] [--folder PATH]` | List only `name` and `description`, optionally within a folder subtree. |
+| `clavely move NAME PATH` | Move a secret to a folder (`/` for root). |
+| `clavely folders [--json]` | Show folders and their direct secrets. |
 | `clavely approval NAME ask\|auto` | Change a secret's approval policy. |
 | `clavely rm NAME` | Remove a secret, its policy, and its grants. |
-| `clavely run --with A,B -- cmd [args...]` | Run a command with secrets injected as environment variables and output redacted. Returns the child's exit code. |
-| `clavely mcp` | Run the MCP server over stdio. |
+| `clavely run --with A,B -- cmd [args...]` | Run a command with secrets injected as environment variables and output redacted. Requires owner auth or a scoped API key. Returns the child's exit code. |
+| `clavely key create NAME [--secret S]... [--folder F]...` | Create a scoped API key and print the `clv_...` token once. |
+| `clavely key list [--json]` | List API key names and grants (no tokens or hashes). |
+| `clavely key grant NAME [--secret S]... [--folder F]...` | Add secret and folder grants to a key. |
+| `clavely key revoke NAME [--secret S]... [--folder F]...` | Remove secret and folder grants from a key. |
+| `clavely key delete NAME` | Delete an API key. |
+| `clavely mcp` | Run the MCP server over stdio. Requires `CLAVELY_API_KEY` or owner auth. |
 | `clavely skill` | Print the agent skill (`SKILL.md`). |
 
-Exit codes: `0` success (or the child's exit code for `run`), `2` usage/config/I/O error, `3` denied by the user or no terminal available, `4` secret resolution failure (Bitwarden), `5` keyring/cipher/vault failure.
+Exit codes: `0` success (or the child's exit code for `run`), `2` usage/config/auth/scope/I/O error, `3` denied by the user or no approval terminal available, `4` secret resolution failure (Bitwarden), `5` keyring/cipher/vault failure.
+
+Vaults created by v0.1 migrate automatically to schema v2 on first open; the next owner command asks for the owner password (12+ chars) and stores its Argon2id hash.
 
 ## Approval
 
@@ -234,6 +275,10 @@ git push origin vX.Y.Z
 - Passphrase fallback (Argon2id) when no keyring is available.
 - Audit log and per-secret command allowlists.
 - Sync/sharing with a hybrid X25519 + ML-KEM envelope.
+
+## Sponsorship
+
+If clavely is useful to you, consider sponsoring its development on [GitHub Sponsors](https://github.com/sponsors/Agustin-Gigena).
 
 ## License
 

@@ -1,6 +1,6 @@
 {
   "name": "clavely",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Secret broker for coding agents: inject secrets into commands and redact their values from output.",
   "license": "MIT OR Apache-2.0",
   "repository": {
