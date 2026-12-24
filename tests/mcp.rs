@@ -4,6 +4,8 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 
+const TEST_OWNER_PASSWORD: &str = "owner-test-password-123";
+
 fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_clavely")
 }
@@ -33,6 +35,7 @@ fn mcp_exposes_two_tools_and_redacts_command_output() {
     let out = Command::new(bin())
         .args(["init", "--storage", "local", "--default-approval", "auto"])
         .env("CLAVELY_HOME", home)
+        .env("CLAVELY_TEST_OWNER_PASSWORD", TEST_OWNER_PASSWORD)
         .output()
         .unwrap();
     assert!(
@@ -44,6 +47,7 @@ fn mcp_exposes_two_tools_and_redacts_command_output() {
     let mut set = Command::new(bin())
         .args(["set", "API_KEY", "--description", "demo"])
         .env("CLAVELY_HOME", home)
+        .env("CLAVELY_TEST_OWNER_PASSWORD", TEST_OWNER_PASSWORD)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -65,6 +69,7 @@ fn mcp_exposes_two_tools_and_redacts_command_output() {
         .arg("mcp")
         .env("CLAVELY_HOME", home)
         .env("CLAVELY_TEST_NO_TTY", "1")
+        .env("CLAVELY_TEST_OWNER_PASSWORD", TEST_OWNER_PASSWORD)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -167,6 +172,7 @@ fn list_secrets_on_fresh_home_errors_without_creating_vault() {
         .arg("mcp")
         .env("CLAVELY_HOME", &home)
         .env("CLAVELY_TEST_NO_TTY", "1")
+        .env("CLAVELY_TEST_OWNER_PASSWORD", TEST_OWNER_PASSWORD)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

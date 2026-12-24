@@ -2,6 +2,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use std::io::{IsTerminal, Read};
 use zeroize::Zeroizing;
 
+use crate::access::{self, AccessError};
 use crate::app::{self, App, AppError};
 use crate::approval::{self, TtyPrompter};
 use crate::keystore;
@@ -88,6 +89,17 @@ enum Commands {
     Skill,
     /// Run the MCP server over stdio
     Mcp,
+    /// Manage the owner password
+    Owner {
+        #[command(subcommand)]
+        command: OwnerCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum OwnerCommands {
+    /// Set or change the owner password
+    Passwd,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -144,6 +156,9 @@ pub fn run<I: IntoIterator<Item = String>>(args: I) -> Result<i32, CliError> {
         Commands::Run { with, command } => cmd_run(&with, &command),
         Commands::Skill => cmd_skill(),
         Commands::Mcp => cmd_mcp(),
+        Commands::Owner { command } => match command {
+            OwnerCommands::Passwd => cmd_owner_passwd(),
+        },
     }
 }
 
@@ -162,7 +177,22 @@ fn map_app_error(err: AppError) -> CliError {
 }
 
 fn map_vault_error(err: vault::VaultError) -> CliError {
-    CliError::new(5, err.to_string())
+    let code = match &err {
+        vault::VaultError::InvalidName
+        | vault::VaultError::InvalidFolder
+        | vault::VaultError::InvalidKeyName
+        | vault::VaultError::KeyNotFound(_)
+        | vault::VaultError::KeyExists(_)
+        | vault::VaultError::SecretNotFound(_)
+        | vault::VaultError::EmptyScopes => 2,
+        _ => 5,
+    };
+    CliError::new(code, err.to_string())
+}
+
+fn map_access_error(err: AccessError) -> CliError {
+    let code = err.exit_code();
+    CliError::new(code, err.to_string())
 }
 
 fn read_stdin_line() -> Result<String, CliError> {
@@ -216,6 +246,7 @@ fn cmd_init(
     storage: Option<StorageArg>,
     default_approval: Option<ApprovalArg>,
 ) -> Result<i32, CliError> {
+    access::reject_api_key_env().map_err(map_access_error)?;
     let interactive = std::io::stdin().is_terminal();
     let missing_msg = "non-interactive init requires --storage local|bitwarden|both and --default-approval ask|auto";
     let storage = match storage {
@@ -255,6 +286,7 @@ fn cmd_init(
     let home = app::home_dir();
     let store = keystore::default_keystore(&home);
     let app = App::init(&home, store.as_ref()).map_err(map_app_error)?;
+    access::init_owner_password(&app.vault).map_err(map_access_error)?;
     app.vault
         .save_settings(&settings)
         .map_err(map_vault_error)?;
@@ -293,6 +325,7 @@ fn cmd_set(
     vault::validate_secret_name(name)
         .map_err(|_| CliError::new(2, format!("invalid secret name: {name}")))?;
     let app = open_app()?;
+    require_owner(&app)?;
     let settings = app.vault.settings().map_err(map_vault_error)?;
     let existing = app.vault.get(name).map_err(map_vault_error)?;
     let description = description
@@ -340,7 +373,14 @@ fn cmd_set(
 
 fn cmd_list(json: bool) -> Result<i32, CliError> {
     let app = open_app()?;
-    let secrets = app.vault.list().map_err(map_vault_error)?;
+    let mode = access::access_auth(&app.vault).map_err(map_access_error)?;
+    let secrets = match mode {
+        access::AuthMode::Owner => app.vault.list().map_err(map_vault_error)?,
+        access::AuthMode::Key(key_id) => app
+            .vault
+            .list_for_key(key_id, None)
+            .map_err(map_vault_error)?,
+    };
     if json {
         println!(
             "{}",
@@ -360,6 +400,7 @@ fn cmd_list(json: bool) -> Result<i32, CliError> {
 
 fn cmd_approval(name: &str, policy: Approval) -> Result<i32, CliError> {
     let app = open_app()?;
+    require_owner(&app)?;
     if !app
         .vault
         .set_approval(name, policy)
@@ -373,6 +414,7 @@ fn cmd_approval(name: &str, policy: Approval) -> Result<i32, CliError> {
 
 fn cmd_rm(name: &str) -> Result<i32, CliError> {
     let app = open_app()?;
+    require_owner(&app)?;
     if !app.vault.remove(name).map_err(map_vault_error)? {
         return Err(CliError::new(2, format!("no such secret: {name}")));
     }
@@ -399,6 +441,17 @@ fn cmd_run(with: &[String], command: &[String]) -> Result<i32, CliError> {
         &mut sink,
     );
     result.map_err(|e| CliError::new(e.exit_code(), e.to_string()))
+}
+
+fn require_owner(app: &App) -> Result<(), CliError> {
+    access::owner_auth(&app.vault).map_err(map_access_error)
+}
+
+fn cmd_owner_passwd() -> Result<i32, CliError> {
+    let app = open_app()?;
+    access::change_owner_password(&app.vault).map_err(map_access_error)?;
+    println!("owner password updated");
+    Ok(0)
 }
 
 fn cmd_skill() -> Result<i32, CliError> {

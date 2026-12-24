@@ -3,8 +3,9 @@ use argon2::Argon2;
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
+use zeroize::Zeroizing;
 
-use crate::vault::VaultError;
+use crate::vault::{Vault, VaultError};
 
 pub const API_KEY_ENV: &str = "CLAVELY_API_KEY";
 pub const MIN_OWNER_PASSWORD_LEN: usize = 12;
@@ -142,4 +143,79 @@ pub fn verify_owner_password(hash: &str, password: &str) -> bool {
     Argon2::default()
         .verify_password(password.as_bytes(), &parsed)
         .is_ok()
+}
+
+fn read_password(prompt: &str) -> Option<Zeroizing<String>> {
+    #[cfg(feature = "test-keyring")]
+    {
+        if let Ok(value) = std::env::var("CLAVELY_TEST_OWNER_PASSWORD") {
+            return Some(Zeroizing::new(value));
+        }
+        if std::env::var_os("CLAVELY_TEST_NO_TTY").is_some() {
+            return None;
+        }
+    }
+    rpassword::prompt_password(prompt).ok().map(Zeroizing::new)
+}
+
+fn set_new_owner_password(vault: &Vault) -> Result<(), AccessError> {
+    let first = read_password("Set clavely owner password: ").ok_or(AccessError::NoTerminal)?;
+    let second =
+        read_password("Confirm clavely owner password: ").ok_or(AccessError::NoTerminal)?;
+    if *first != *second {
+        return Err(AccessError::PasswordMismatch);
+    }
+    let hash = hash_owner_password(&first)?;
+    vault.set_owner_password_hash(&hash)?;
+    Ok(())
+}
+
+fn verify_owner(vault: &Vault) -> Result<(), AccessError> {
+    let Some(hash) = vault.owner_password_hash()? else {
+        return set_new_owner_password(vault);
+    };
+    let password = read_password("clavely owner password: ").ok_or(AccessError::NoTerminal)?;
+    if !verify_owner_password(&hash, &password) {
+        return Err(AccessError::OwnerAuthFailed);
+    }
+    Ok(())
+}
+
+pub fn reject_api_key_env() -> Result<(), AccessError> {
+    if std::env::var_os(API_KEY_ENV).is_some() {
+        Err(AccessError::OwnerRequired)
+    } else {
+        Ok(())
+    }
+}
+
+pub fn init_owner_password(vault: &Vault) -> Result<(), AccessError> {
+    reject_api_key_env()?;
+    set_new_owner_password(vault)
+}
+
+pub fn owner_auth(vault: &Vault) -> Result<(), AccessError> {
+    reject_api_key_env()?;
+    verify_owner(vault)
+}
+
+pub fn change_owner_password(vault: &Vault) -> Result<(), AccessError> {
+    reject_api_key_env()?;
+    if vault.owner_password_hash()?.is_some() {
+        verify_owner(vault)?;
+    }
+    set_new_owner_password(vault)
+}
+
+pub fn access_auth(vault: &Vault) -> Result<AuthMode, AccessError> {
+    if let Some(token) = std::env::var_os(API_KEY_ENV) {
+        let token = token.to_string_lossy();
+        let hash = api_key_hash(&token).map_err(|_| AccessError::InvalidApiKey)?;
+        let key_id = vault
+            .authenticate_api_key(&hash)?
+            .ok_or(AccessError::InvalidApiKey)?;
+        return Ok(AuthMode::Key(key_id));
+    }
+    verify_owner(vault)?;
+    Ok(AuthMode::Owner)
 }

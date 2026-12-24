@@ -13,14 +13,27 @@ fn run_cli(home: &Path, args: &[&str], stdin: Option<&[u8]>) -> Output {
     run_cli_env(home, args, stdin, &[])
 }
 
+const TEST_OWNER_PASSWORD: &str = "owner-test-password-123";
+
 fn run_cli_env(home: &Path, args: &[&str], stdin: Option<&[u8]>, envs: &[(&str, &str)]) -> Output {
     let mut cmd = Command::new(bin());
     cmd.args(args)
         .env("CLAVELY_HOME", home)
         .env_remove("BW_SESSION")
-        .env_remove("CLAVELY_TEST_NO_TTY");
+        .env_remove("CLAVELY_TEST_NO_TTY")
+        .env_remove("CLAVELY_API_KEY");
+    let has_owner = envs
+        .iter()
+        .any(|(key, _)| *key == "CLAVELY_TEST_OWNER_PASSWORD");
+    if !has_owner {
+        cmd.env("CLAVELY_TEST_OWNER_PASSWORD", TEST_OWNER_PASSWORD);
+    }
     for (key, value) in envs {
-        cmd.env(key, value);
+        if *key == "CLAVELY_TEST_OWNER_PASSWORD" && value.is_empty() {
+            cmd.env_remove(key);
+        } else {
+            cmd.env(key, value);
+        }
     }
     match stdin {
         Some(bytes) => {
@@ -300,6 +313,74 @@ exit 1"#;
     );
     assert!(out.status.success(), "run failed: {}", stderr(&out));
     assert_eq!(String::from_utf8(out.stdout).unwrap(), "[redacted:API_KEY]");
+}
+
+#[test]
+fn secret_access_requires_owner_authentication_or_api_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let out = run_cli(
+        home,
+        &["init", "--storage", "local", "--default-approval", "auto"],
+        None,
+    );
+    assert!(out.status.success(), "init failed: {}", stderr(&out));
+
+    let out = run_cli_env(
+        home,
+        &["list"],
+        None,
+        &[
+            ("CLAVELY_TEST_NO_TTY", "1"),
+            ("CLAVELY_TEST_OWNER_PASSWORD", ""),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("owner authentication requires a terminal"));
+}
+
+#[test]
+fn owner_password_is_required_for_management_and_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let out = run_cli(
+        home,
+        &["init", "--storage", "local", "--default-approval", "auto"],
+        None,
+    );
+    assert!(out.status.success(), "init failed: {}", stderr(&out));
+
+    let out = run_cli_env(
+        home,
+        &["set", "API_KEY"],
+        Some(b"value"),
+        &[("CLAVELY_TEST_OWNER_PASSWORD", "wrong-owner-password")],
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("owner authentication failed"));
+    assert!(run_cli(home, &["list", "--json"], None).status.success());
+}
+
+#[test]
+fn owner_passwd_command_succeeds_without_leaking_password() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let out = run_cli(
+        home,
+        &["init", "--storage", "local", "--default-approval", "auto"],
+        None,
+    );
+    assert!(out.status.success(), "init failed: {}", stderr(&out));
+
+    let out = run_cli(home, &["owner", "passwd"], None);
+    assert!(
+        out.status.success(),
+        "owner passwd failed: {}",
+        stderr(&out)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("owner password updated"));
+    assert!(!String::from_utf8_lossy(&out.stdout).contains(TEST_OWNER_PASSWORD));
+    assert!(!stderr(&out).contains(TEST_OWNER_PASSWORD));
 }
 
 #[test]
