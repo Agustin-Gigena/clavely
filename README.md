@@ -1,25 +1,41 @@
-# clavely
+<p align="center">
+  <img src="assets/banner.svg" alt="clavely — secrets your agents can use, never read." width="100%">
+</p>
 
-**A secret broker for coding agents.** Keep secrets encrypted locally or referenced in Bitwarden, and let agents use them in commands without ever seeing the value.
+<p align="center">
+  <a href="https://www.npmjs.com/package/clavely"><img alt="npm" src="https://img.shields.io/npm/v/clavely?labelColor=0b0f19&color=22d3ee&style=flat-square"></a>
+  <a href="LICENSE-MIT"><img alt="license" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-e879f9?labelColor=0b0f19&style=flat-square"></a>
+  <img alt="MCP stdio" src="https://img.shields.io/badge/MCP-stdio-818cf8?labelColor=0b0f19&style=flat-square">
+  <img alt="Rust CLI" src="https://img.shields.io/badge/CLI-Rust-67e8f9?labelColor=0b0f19&style=flat-square">
+</p>
 
-```sh
-$ clavely run --with API_KEY -- sh -c 'printf %s "$API_KEY"'
-[redacted:API_KEY]
-```
+<p align="center">
+  <strong>A secret broker for coding agents.</strong><br>
+  Store secrets encrypted locally or live from Bitwarden. Agents can use them — never read them.
+</p>
 
-clavely stores each secret as `{ name, value, description }`. Agents can list only `name` and `description`; the value is injected into a child process as an environment variable and redacted from its output. There is no command, tool, or flag that prints a value.
+<p align="center">
+  <a href="#install">Install</a> · <a href="#quick-start">Quick start</a> · <a href="#agent-skill">Agent skill</a> · <a href="#mcp">MCP</a> · <a href="#commands">Commands</a> · <a href="#security">Security</a> · <a href="docs/USER_GUIDE.md">User guide</a>
+</p>
+
+## Why clavely
+
+- **Values stay out of the model context.** Secrets are `{ name, value, description }`; agents can list only `name` and `description`. There is no command, tool, or flag that prints a value.
+- **Built for agent harnesses.** A small Rust CLI, a skill that teaches safe usage, and a two-tool stdio MCP server: `list_secrets` and `run_command`.
+- **Approval is the default.** `ask` secrets require confirmation on `/dev/tty`; a remembered grant is bound to the project root, secret name, and SHA-256 fingerprint of the exact command.
+- **Local-first, with live vault references.** Encrypt values locally with XChaCha20-Poly1305 and an OS keyring, or store a `bw:item[/field]` reference that resolves from Bitwarden on every run.
+
+> To let a coding agent install the CLI, skill, and MCP server into its own harness, paste the prompt from [agent-install.md](agent-install.md).
 
 See the [User Guide](docs/USER_GUIDE.md) for a step-by-step walkthrough covering installation, approvals, Bitwarden, agent integrations, and troubleshooting.
 
-To let a coding agent install the CLI, skill, and MCP server into its own harness, paste the prompt from [agent-install.md](agent-install.md).
-
 ## Install
 
-Requires Node.js 18+ for the npm shim. The CLI itself is a single Rust binary.
+Requires Node.js 18+ for the npm shim. The CLI itself is a single Rust binary; the npm package bundles builds for linux-x64, linux-arm64, darwin-x64, darwin-arm64, and win32-x64.
 
 ```sh
 npm install -g clavely
-# or download a tarball from https://github.com/Agustin-Gigena/clavely/releases
+# or download a platform tarball from https://github.com/Agustin-Gigena/clavely/releases
 ```
 
 ## Quick start
@@ -56,12 +72,14 @@ Bitwarden-backed secrets store a live reference (`bw:item[/field]`) and are reso
 
 ### Agent skill
 
+Install the skill straight from npm with `npx` (no global CLI required for this step):
+
 ```sh
 mkdir -p ~/.agents/skills/clavely
-clavely skill > ~/.agents/skills/clavely/SKILL.md
+npx --yes clavely skill > ~/.agents/skills/clavely/SKILL.md
 ```
 
-Adjust the directory to your agent's skills folder. The skill teaches the agent to discover names with `clavely list --json`, use secrets only through `clavely run --with`, never try to read values, and stop on exit code 3.
+If `clavely` is already on your `PATH`, `clavely skill > ~/.agents/skills/clavely/SKILL.md` is equivalent. Adjust the directory to your agent's skills folder (for example `~/.claude/skills`, `~/.codex/skills`, or `~/.qwen/skills`). The skill teaches the agent to discover names with `clavely list --json`, use secrets only through `clavely run --with`, never try to read values, and stop on exit code 3.
 
 ### MCP
 

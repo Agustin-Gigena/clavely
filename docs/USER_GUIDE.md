@@ -255,10 +255,10 @@ clavely ships an agent skill that teaches an agent to discover secret names and 
 
 ```sh
 mkdir -p ~/.agents/skills/clavely
-clavely skill > ~/.agents/skills/clavely/SKILL.md
+npx --yes clavely skill > ~/.agents/skills/clavely/SKILL.md
 ```
 
-Adjust the destination to your agent's skills directory. The skill instructs the agent to:
+`npx` installs the skill directly from the published npm package; if `clavely` is already on your `PATH`, `clavely skill > ~/.agents/skills/clavely/SKILL.md` is equivalent. Adjust the destination to your agent's skills directory (for example `~/.claude/skills`, `~/.codex/skills`, or `~/.qwen/skills`). The skill instructs the agent to:
 
 - call `clavely list --json` to discover `name` and `description`;
 - use secrets only through `clavely run --with ... -- sh -c '...'`;

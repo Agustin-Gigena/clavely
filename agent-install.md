@@ -27,11 +27,12 @@ Install clavely (a local secret broker CLI for coding agents) in the harness you
    - Check the harness's current documentation for the exact global path; do not assume a path from its config directory. For example, Cursor CLI (terminal UI) reads user skills from `~/.agents/skills` (shared with compatible harnesses) or `~/.grok/skills`, while `~/.cursor/skills` is used by the Cursor editor/Agents Window. Use the path documented for the harness that invoked you and report it.
 2. Create `<skills-dir>/clavely/` if needed and write the skill there:
    ```sh
-   clavely skill > "<skills-dir>/clavely/SKILL.md"
+   npx --yes clavely skill > "<skills-dir>/clavely/SKILL.md"
    ```
-   On Windows, run `clavely skill | Set-Content -Encoding utf8 "<skills-dir>\clavely\SKILL.md"` (or redirect the output using the shell's UTF-8 redirection).
+   On Windows, run `npx --yes clavely skill | Set-Content -Encoding utf8 "<skills-dir>\clavely\SKILL.md"` (or redirect the output using the shell's UTF-8 redirection).
+   Use `clavely skill` instead of `npx --yes clavely skill` only if npx is unavailable and the CLI from step 1 is installed.
 3. Verify the file exists, is non-empty, and starts with a YAML frontmatter block whose `name` is `clavely` and whose `description` mentions using secrets via `clavely`.
-4. Do not modify any other skill. If the harness has no skill mechanism, do not invent one; report that the skill was skipped and show the path where `clavely skill` output can be saved manually.
+4. Do not modify any other skill. If the harness has no skill mechanism, do not invent one; report that the skill was skipped and show the path where `npx --yes clavely skill` output can be saved manually.
 
 ## 3. Configure the MCP server
 
