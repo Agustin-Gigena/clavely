@@ -88,6 +88,14 @@ pub struct FolderSummary {
     pub secrets: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ApiKeySummary {
+    pub name: String,
+    pub created_at: i64,
+    pub secrets: Vec<String>,
+    pub folders: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     pub local_enabled: bool,
@@ -139,6 +147,29 @@ pub fn validate_secret_name(name: &str) -> Result<(), VaultError> {
         return Err(VaultError::InvalidName);
     }
     Ok(())
+}
+
+fn now_epoch() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn unique_strings(values: &[String]) -> Vec<String> {
+    let mut set = std::collections::BTreeSet::new();
+    for value in values {
+        set.insert(value.clone());
+    }
+    set.into_iter().collect()
+}
+
+fn normalized_folders(folders: &[String]) -> Result<Vec<String>, VaultError> {
+    let mut set = std::collections::BTreeSet::new();
+    for folder in folders {
+        set.insert(access::normalize_folder(folder).map_err(|_| VaultError::InvalidFolder)?);
+    }
+    Ok(set.into_iter().collect())
 }
 
 pub struct Vault {
@@ -519,5 +550,256 @@ impl Vault {
             }
             Ok(())
         })
+    }
+
+    pub fn list_for_key(
+        &self,
+        key_id: i64,
+        folder: Option<&str>,
+    ) -> Result<Vec<SecretSummary>, VaultError> {
+        let filter = match folder {
+            Some(path) => {
+                Some(access::normalize_folder(path).map_err(|_| VaultError::InvalidFolder)?)
+            }
+            None => None,
+        };
+        let mut stmt = self
+            .conn
+            .prepare("SELECT name, description, folder FROM secrets ORDER BY name ASC")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (name, description, secret_folder) = row?;
+            if let Some(path) = &filter {
+                if !access::folder_matches(path, &secret_folder) {
+                    continue;
+                }
+            }
+            if self.key_allows(key_id, &name, &secret_folder)? {
+                out.push(SecretSummary { name, description });
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn authenticate_api_key(&self, token_hash: &[u8]) -> Result<Option<i64>, VaultError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id FROM api_keys WHERE token_hash = ?1",
+                params![token_hash],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn key_allows(&self, key_id: i64, name: &str, folder: &str) -> Result<bool, VaultError> {
+        let granted_folder: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT s.folder FROM api_key_secret_grants g
+                 JOIN secrets s ON s.name = g.secret_name
+                 WHERE g.key_id = ?1 AND g.secret_name = ?2",
+                params![key_id, name],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if granted_folder.as_deref() == Some(folder) {
+            return Ok(true);
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT folder FROM api_key_folder_grants WHERE key_id = ?1")?;
+        let rows = stmt.query_map(params![key_id], |row| row.get::<_, String>(0))?;
+        for grant in rows {
+            if access::folder_matches(&grant?, folder) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub fn key_create(
+        &self,
+        name: &str,
+        token_hash: &[u8],
+        secrets: &[String],
+        folders: &[String],
+    ) -> Result<(), VaultError> {
+        access::validate_key_name(name).map_err(|_| VaultError::InvalidKeyName)?;
+        if secrets.is_empty() && folders.is_empty() {
+            return Err(VaultError::EmptyScopes);
+        }
+        let secrets = unique_strings(secrets);
+        let folders = normalized_folders(folders)?;
+        self.validate_secret_grants(&secrets)?;
+        self.with_write_tx(|conn| {
+            let exists: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM api_keys WHERE name = ?1)",
+                params![name],
+                |row| row.get(0),
+            )?;
+            if exists {
+                return Err(VaultError::KeyExists(name.to_string()));
+            }
+            conn.execute(
+                "INSERT INTO api_keys (name, token_hash, created_at) VALUES (?1, ?2, ?3)",
+                params![name, token_hash, now_epoch()],
+            )?;
+            let id = conn.last_insert_rowid();
+            for secret in &secrets {
+                conn.execute(
+                    "INSERT OR IGNORE INTO api_key_secret_grants (key_id, secret_name)
+                     VALUES (?1, ?2)",
+                    params![id, secret],
+                )?;
+            }
+            for folder in &folders {
+                conn.execute(
+                    "INSERT OR IGNORE INTO api_key_folder_grants (key_id, folder)
+                     VALUES (?1, ?2)",
+                    params![id, folder],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn key_list(&self) -> Result<Vec<ApiKeySummary>, VaultError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, name, created_at FROM api_keys ORDER BY name ASC")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, name, created_at) = row?;
+            let mut secret_stmt = self.conn.prepare(
+                "SELECT secret_name FROM api_key_secret_grants WHERE key_id = ?1 ORDER BY secret_name ASC",
+            )?;
+            let secrets = secret_stmt
+                .query_map(params![id], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut folder_stmt = self.conn.prepare(
+                "SELECT folder FROM api_key_folder_grants WHERE key_id = ?1 ORDER BY folder ASC",
+            )?;
+            let folders = folder_stmt
+                .query_map(params![id], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            out.push(ApiKeySummary {
+                name,
+                created_at,
+                secrets,
+                folders,
+            });
+        }
+        Ok(out)
+    }
+
+    fn validate_secret_grants(&self, secrets: &[String]) -> Result<(), VaultError> {
+        for secret in secrets {
+            let exists: bool = self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM secrets WHERE name = ?1)",
+                params![secret],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                return Err(VaultError::SecretNotFound(secret.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn key_grant(
+        &self,
+        name: &str,
+        secrets: &[String],
+        folders: &[String],
+    ) -> Result<(), VaultError> {
+        if secrets.is_empty() && folders.is_empty() {
+            return Err(VaultError::EmptyScopes);
+        }
+        let secrets = unique_strings(secrets);
+        let folders = normalized_folders(folders)?;
+        self.validate_secret_grants(&secrets)?;
+        self.with_write_tx(|conn| {
+            let id: i64 = conn
+                .query_row(
+                    "SELECT id FROM api_keys WHERE name = ?1",
+                    params![name],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or_else(|| VaultError::KeyNotFound(name.to_string()))?;
+            for secret in &secrets {
+                conn.execute(
+                    "INSERT OR IGNORE INTO api_key_secret_grants (key_id, secret_name)
+                     VALUES (?1, ?2)",
+                    params![id, secret],
+                )?;
+            }
+            for folder in &folders {
+                conn.execute(
+                    "INSERT OR IGNORE INTO api_key_folder_grants (key_id, folder)
+                     VALUES (?1, ?2)",
+                    params![id, folder],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn key_revoke(
+        &self,
+        name: &str,
+        secrets: &[String],
+        folders: &[String],
+    ) -> Result<(), VaultError> {
+        if secrets.is_empty() && folders.is_empty() {
+            return Err(VaultError::EmptyScopes);
+        }
+        let secrets = unique_strings(secrets);
+        let folders = normalized_folders(folders)?;
+        self.with_write_tx(|conn| {
+            let id: i64 = conn
+                .query_row(
+                    "SELECT id FROM api_keys WHERE name = ?1",
+                    params![name],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or_else(|| VaultError::KeyNotFound(name.to_string()))?;
+            for secret in &secrets {
+                conn.execute(
+                    "DELETE FROM api_key_secret_grants WHERE key_id = ?1 AND secret_name = ?2",
+                    params![id, secret],
+                )?;
+            }
+            for folder in &folders {
+                conn.execute(
+                    "DELETE FROM api_key_folder_grants WHERE key_id = ?1 AND folder = ?2",
+                    params![id, folder],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn key_delete(&self, name: &str) -> Result<bool, VaultError> {
+        let changed = self
+            .conn
+            .execute("DELETE FROM api_keys WHERE name = ?1", params![name])?;
+        Ok(changed > 0)
     }
 }

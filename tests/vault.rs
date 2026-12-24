@@ -242,3 +242,78 @@ fn v1_vault_migrates_without_losing_secrets() {
         .unwrap();
     assert_eq!(version, "2");
 }
+
+#[test]
+fn api_key_scopes_are_additive_and_folder_subtrees_match() {
+    let vault = Vault::open_in_memory().unwrap();
+    vault.upsert(&local("A", "", b"a", Approval::Ask)).unwrap();
+    vault.upsert(&local("B", "", b"b", Approval::Ask)).unwrap();
+    vault.upsert(&local("C", "", b"c", Approval::Ask)).unwrap();
+    vault.set_folder("B", "work/clients").unwrap();
+    vault.set_folder("C", "workshop").unwrap();
+    let hash = vec![7u8; 32];
+    vault
+        .key_create("bot", &hash, &["A".to_string()], &["work".to_string()])
+        .unwrap();
+    let id = vault.authenticate_api_key(&hash).unwrap().unwrap();
+    let listed: Vec<String> = vault
+        .list_for_key(id, None)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.name)
+        .collect();
+    assert_eq!(listed, vec!["A".to_string(), "B".to_string()]);
+    assert!(vault.key_allows(id, "A", "").unwrap());
+    assert!(vault.key_allows(id, "B", "work/clients").unwrap());
+    assert!(!vault.key_allows(id, "C", "workshop").unwrap());
+    assert_eq!(vault.authenticate_api_key(&[9u8; 32]).unwrap(), None);
+}
+
+#[test]
+fn api_key_grant_revoke_delete_and_cascade() {
+    let vault = Vault::open_in_memory().unwrap();
+    vault.upsert(&local("A", "", b"a", Approval::Ask)).unwrap();
+    vault.upsert(&local("B", "", b"b", Approval::Ask)).unwrap();
+    vault
+        .key_create("bot", &[1u8; 32], &["A".to_string()], &[])
+        .unwrap();
+    let id = vault.authenticate_api_key(&[1u8; 32]).unwrap().unwrap();
+    vault
+        .key_grant("bot", &["B".to_string()], &["work".to_string()])
+        .unwrap();
+    assert!(vault.key_allows(id, "B", "work/sub").unwrap());
+    let keys = vault.key_list().unwrap();
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].name, "bot");
+    assert_eq!(keys[0].secrets, vec!["A".to_string(), "B".to_string()]);
+    assert_eq!(keys[0].folders, vec!["work".to_string()]);
+    vault
+        .key_revoke("bot", &["A".to_string()], &["work".to_string()])
+        .unwrap();
+    assert!(!vault.key_allows(id, "A", "").unwrap());
+    assert!(!vault.key_allows(id, "B", "work/sub").unwrap());
+    assert!(vault.key_delete("bot").unwrap());
+    assert!(!vault.key_delete("bot").unwrap());
+    assert_eq!(vault.authenticate_api_key(&[1u8; 32]).unwrap(), None);
+}
+
+#[test]
+fn api_key_validation_errors_are_explicit() {
+    let vault = Vault::open_in_memory().unwrap();
+    assert!(matches!(
+        vault.key_create("bot", &[1u8; 32], &[], &[]),
+        Err(VaultError::EmptyScopes)
+    ));
+    assert!(matches!(
+        vault.key_create("-bad", &[1u8; 32], &["A".to_string()], &[]),
+        Err(VaultError::InvalidKeyName)
+    ));
+    assert!(matches!(
+        vault.key_create("bot", &[1u8; 32], &["MISSING".to_string()], &[]),
+        Err(VaultError::SecretNotFound(_))
+    ));
+    assert!(matches!(
+        vault.key_create("bot", &[1u8; 32], &[], &["bad//folder".to_string()]),
+        Err(VaultError::InvalidFolder)
+    ));
+}
