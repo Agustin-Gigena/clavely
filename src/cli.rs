@@ -551,6 +551,11 @@ fn cmd_run(with: &[String], command: &[String]) -> Result<i32, CliError> {
     let project = approval::project_root(&cwd);
     let prompter = TtyPrompter;
     let mut sink = StdioSink;
+    let mode = access::access_auth(&app.vault).map_err(map_access_error)?;
+    let key_id = match mode {
+        access::AuthMode::Owner => None,
+        access::AuthMode::Key(id) => Some(id),
+    };
     let result = run::execute(
         run::RunRequest {
             vault: &app.vault,
@@ -560,6 +565,7 @@ fn cmd_run(with: &[String], command: &[String]) -> Result<i32, CliError> {
             argv: command,
             secret_names: with,
             stdin: std::process::Stdio::inherit(),
+            key_id,
         },
         &mut sink,
     );

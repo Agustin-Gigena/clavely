@@ -6,6 +6,7 @@ use std::thread;
 use thiserror::Error;
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::access;
 use crate::approval::{self, ApprovalError, Prompter, SecretApproval};
 use crate::crypto::Cipher;
 use crate::providers::{self, ResolveError};
@@ -82,6 +83,7 @@ pub struct RunRequest<'a> {
     pub argv: &'a [String],
     pub secret_names: &'a [String],
     pub stdin: Stdio,
+    pub key_id: Option<i64>,
 }
 
 pub fn execute(req: RunRequest<'_>, sink: &mut dyn Sink) -> Result<i32, RunError> {
@@ -112,6 +114,15 @@ pub fn execute(req: RunRequest<'_>, sink: &mut dyn Sink) -> Result<i32, RunError
             .get(name)
             .map_err(|e| RunError::Vault(e.to_string()))?
             .ok_or_else(|| RunError::Usage(format!("unknown secret: {name}")))?;
+        if let Some(key_id) = req.key_id {
+            let allowed = req
+                .vault
+                .key_allows(key_id, &record.name, &record.folder)
+                .map_err(|e| RunError::Vault(e.to_string()))?;
+            if !allowed {
+                return Err(RunError::Usage(format!("unknown secret: {name}")));
+            }
+        }
         let value = providers::resolve_secret(req.cipher, &record).map_err(|e| match e {
             ResolveError::Decrypt(_) => RunError::Vault("decryption failed".into()),
             ResolveError::Bitwarden(err) => RunError::Resolve(err.to_string()),
@@ -149,6 +160,7 @@ pub fn execute(req: RunRequest<'_>, sink: &mut dyn Sink) -> Result<i32, RunError
         .stdin(req.stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    cmd.env_remove(access::API_KEY_ENV);
     for p in &pending {
         cmd.env(&p.name, p.value.as_str());
     }

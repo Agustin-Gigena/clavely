@@ -83,6 +83,7 @@ fn run_command_impl(command: &str, secrets: &[String]) -> Result<String, String>
             argv: &argv,
             secret_names: secrets,
             stdin: std::process::Stdio::null(),
+            key_id: None,
         },
         &mut sink,
     )

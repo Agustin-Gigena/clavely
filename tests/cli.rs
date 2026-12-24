@@ -581,3 +581,45 @@ fn api_key_creation_requires_owner_and_valid_scopes() {
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).contains("requires owner access"));
 }
+
+#[test]
+fn run_child_does_not_inherit_api_key_env() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    assert!(run_cli(
+        home,
+        &["init", "--storage", "local", "--default-approval", "auto"],
+        None
+    )
+    .status
+    .success());
+    assert!(run_cli(home, &["set", "API_KEY"], Some(b"value"))
+        .status
+        .success());
+    let created = run_cli(home, &["key", "create", "bot", "--secret", "API_KEY"], None);
+    assert!(
+        created.status.success(),
+        "key create failed: {}",
+        stderr(&created)
+    );
+    let token = String::from_utf8(created.stdout)
+        .unwrap()
+        .trim()
+        .to_string();
+    let out = run_cli_env(
+        home,
+        &[
+            "run",
+            "--with",
+            "API_KEY",
+            "--",
+            "sh",
+            "-c",
+            "printf %s \"${CLAVELY_API_KEY:-missing}\"",
+        ],
+        None,
+        &[("CLAVELY_API_KEY", token.as_str())],
+    );
+    assert!(out.status.success(), "run failed: {}", stderr(&out));
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "missing");
+}

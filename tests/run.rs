@@ -68,6 +68,7 @@ fn run(
             argv: &argv,
             secret_names: &names,
             stdin: Stdio::null(),
+            key_id: None,
         },
         &mut sink,
     );
@@ -274,6 +275,7 @@ fn stdio_sink_writes_without_panicking() {
             argv: &argv,
             secret_names: &names,
             stdin: Stdio::null(),
+            key_id: None,
         },
         &mut sink,
     );
@@ -284,4 +286,69 @@ fn stdio_sink_writes_without_panicking() {
     capture.stderr(b"y");
     assert_eq!(capture.stdout, vec![b'x']);
     assert_eq!(capture.stderr, vec![b'y']);
+}
+
+#[test]
+fn scoped_key_allows_only_its_scopes_and_propagates_to_child_env() {
+    let (vault, cipher, dir) = setup(Approval::Auto);
+    vault
+        .upsert(&NewSecret {
+            name: "OTHER_KEY".into(),
+            description: "other".into(),
+            approval: Approval::Auto,
+            value: SecretValue::Local(cipher.encrypt("OTHER_KEY", "other-value").unwrap()),
+        })
+        .unwrap();
+    vault
+        .key_create("bot", &[5u8; 32], &["API_KEY".to_string()], &[])
+        .unwrap();
+    let key_id = vault.authenticate_api_key(&[5u8; 32]).unwrap().unwrap();
+    let prompter = FakePrompter::new(None);
+    let argv = vec![
+        "sh".to_string(),
+        "-c".to_string(),
+        "printf '%s|%s' \"$API_KEY\" \"${CLAVELY_API_KEY:-missing}\"".to_string(),
+    ];
+    let names = vec!["API_KEY".to_string()];
+    let mut sink = CaptureSink::default();
+    let result = execute(
+        RunRequest {
+            vault: &vault,
+            cipher: &cipher,
+            prompter: &prompter,
+            project: dir.path(),
+            argv: &argv,
+            secret_names: &names,
+            stdin: Stdio::null(),
+            key_id: Some(key_id),
+        },
+        &mut sink,
+    );
+    assert_eq!(result.unwrap(), 0);
+    assert_eq!(
+        String::from_utf8(sink.stdout).unwrap(),
+        "[redacted:API_KEY]|missing"
+    );
+
+    let mut sink = CaptureSink::default();
+    let denied = execute(
+        RunRequest {
+            vault: &vault,
+            cipher: &cipher,
+            prompter: &prompter,
+            project: dir.path(),
+            argv: &["true".to_string()],
+            secret_names: &["OTHER_KEY".to_string()],
+            stdin: Stdio::null(),
+            key_id: Some(key_id),
+        },
+        &mut sink,
+    );
+    match denied {
+        Err(RunError::Usage(message)) => {
+            assert!(message.contains("OTHER_KEY"));
+            assert_eq!(clavely::run::RunError::Usage(message).exit_code(), 2);
+        }
+        other => panic!("unexpected result: {other:?}"),
+    }
 }
