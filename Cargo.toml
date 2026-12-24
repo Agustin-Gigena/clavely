@@ -10,6 +10,7 @@ repository = "https://github.com/Agustin-Gigena/clavely"
 test-keyring = []
 
 [dependencies]
+argon2 = "0.5"
 chacha20poly1305 = "0.10"
 clap = { version = "4", features = ["derive"] }
 dirs = "5"

@@ -1,0 +1,73 @@
+use clavely::access::{
+    api_key_hash, folder_matches, generate_api_key, hash_owner_password, normalize_folder,
+    validate_key_name, verify_owner_password, AccessError, MIN_OWNER_PASSWORD_LEN,
+};
+
+#[test]
+fn key_names_are_validated() {
+    assert!(validate_key_name("agent-cursor").is_ok());
+    assert!(validate_key_name("bot_1.prod").is_ok());
+    assert!(validate_key_name("").is_err());
+    assert!(validate_key_name("-bad").is_err());
+    assert!(validate_key_name("has space").is_err());
+    assert!(validate_key_name(&"a".repeat(65)).is_err());
+}
+
+#[test]
+fn folder_paths_normalize_validate_and_match_subtrees() {
+    assert_eq!(normalize_folder("").unwrap(), "");
+    assert_eq!(normalize_folder("/").unwrap(), "");
+    assert_eq!(
+        normalize_folder("work/clients/acme").unwrap(),
+        "work/clients/acme"
+    );
+    for bad in [
+        "/work",
+        "work/",
+        "work//acme",
+        "work/../acme",
+        "work/./acme",
+        "bad space",
+        "a//b",
+    ] {
+        assert!(
+            matches!(normalize_folder(bad), Err(AccessError::InvalidFolder)),
+            "{bad}"
+        );
+    }
+    assert!(folder_matches("", "work/clients/acme"));
+    assert!(folder_matches("work", "work"));
+    assert!(folder_matches("work", "work/clients/acme"));
+    assert!(!folder_matches("work", "workshop"));
+    assert!(!folder_matches("work/clients", "work"));
+}
+
+#[test]
+fn generated_api_keys_have_expected_format_and_hash() {
+    let (token, hash) = generate_api_key();
+    assert!(token.starts_with("clv_"));
+    assert_eq!(token.len(), 68);
+    assert_eq!(hash.len(), 32);
+    assert_eq!(api_key_hash(&token).unwrap(), hash);
+    assert!(matches!(
+        api_key_hash("not-a-token"),
+        Err(AccessError::InvalidApiKey)
+    ));
+    assert!(matches!(
+        api_key_hash("clv_ABCDEF"),
+        Err(AccessError::InvalidApiKey)
+    ));
+}
+
+#[test]
+fn owner_passwords_are_hashed_and_verified() {
+    let short = "x".repeat(MIN_OWNER_PASSWORD_LEN - 1);
+    assert!(matches!(
+        hash_owner_password(&short),
+        Err(AccessError::WeakOwnerPassword)
+    ));
+    let hash = hash_owner_password("correct horse battery staple").unwrap();
+    assert!(hash.starts_with("$argon2id$"));
+    assert!(verify_owner_password(&hash, "correct horse battery staple"));
+    assert!(!verify_owner_password(&hash, "wrong horse battery staple"));
+}
