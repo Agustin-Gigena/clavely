@@ -206,6 +206,15 @@ npm trust github clavely --file release.yml --repo Agustin-Gigena/clavely --allo
 npm trust list clavely
 ```
 
+### Versioning
+
+clavely uses [Semantic Versioning 2.0.0](https://semver.org/): `MAJOR.MINOR.PATCH`.
+
+- While on `0.x`, `MINOR` increments for features and breaking changes, and `PATCH` increments for backward-compatible fixes. From `1.0.0`, standard SemVer rules apply: `MAJOR` for incompatible changes, `MINOR` for backward-compatible features, and `PATCH` for backward-compatible fixes.
+- Git tags use `vMAJOR.MINOR.PATCH`; package versions (`Cargo.toml`, `Cargo.lock`, `npm/clavely/package.json`, and npm) omit the `v`. `Cargo.toml` is the source of truth and the release workflow verifies that the tag matches it; `clavely --version` reports that version.
+- Published versions and pushed tags are immutable; never reuse or move one. Ship fixes under a new `PATCH` (or `MINOR` while `0.x`) version. The current publish workflow always tags npm `latest`, so do not push pre-release tags until it supports a non-`latest` dist-tag.
+- The vault `schema_version` is an independent integer for database migrations; it is not the package version. Schema migrations ship with the corresponding package release and preserve existing vaults.
+
 #### Release checklist
 
 1. Bump `version` in `Cargo.toml` and run `cargo check` to refresh `Cargo.lock`; commit both.
