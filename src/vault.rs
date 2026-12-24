@@ -1,8 +1,11 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
+
+use crate::access;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -74,8 +77,15 @@ pub struct NewSecret {
 pub struct SecretRecord {
     pub name: String,
     pub description: String,
+    pub folder: String,
     pub approval: Approval,
     pub value: SecretValue,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FolderSummary {
+    pub folder: String,
+    pub secrets: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +115,18 @@ pub enum VaultError {
     InvalidName,
     #[error("invalid stored data")]
     Corrupt,
+    #[error("folder path is invalid")]
+    InvalidFolder,
+    #[error("invalid key name")]
+    InvalidKeyName,
+    #[error("no such key: {0}")]
+    KeyNotFound(String),
+    #[error("key name already exists: {0}")]
+    KeyExists(String),
+    #[error("unknown secret: {0}")]
+    SecretNotFound(String),
+    #[error("at least one --secret or --folder is required")]
+    EmptyScopes,
 }
 
 pub fn validate_secret_name(name: &str) -> Result<(), VaultError> {
@@ -142,6 +164,7 @@ impl Vault {
                source TEXT NOT NULL CHECK (source IN ('local','bitwarden')),
                value_enc BLOB,
                bw_ref TEXT,
+               folder TEXT NOT NULL DEFAULT '',
                CHECK ((source = 'local' AND value_enc IS NOT NULL AND bw_ref IS NULL)
                    OR (source = 'bitwarden' AND bw_ref IS NOT NULL AND value_enc IS NULL))
              );
@@ -159,17 +182,48 @@ impl Vault {
              CREATE TABLE IF NOT EXISTS settings (
                key TEXT PRIMARY KEY,
                value TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS api_keys (
+               id INTEGER PRIMARY KEY,
+               name TEXT NOT NULL UNIQUE,
+               token_hash BLOB NOT NULL UNIQUE,
+               created_at INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS api_key_secret_grants (
+               key_id INTEGER NOT NULL REFERENCES api_keys(id) ON DELETE CASCADE,
+               secret_name TEXT NOT NULL REFERENCES secrets(name) ON DELETE CASCADE,
+               PRIMARY KEY (key_id, secret_name)
+             );
+             CREATE TABLE IF NOT EXISTS api_key_folder_grants (
+               key_id INTEGER NOT NULL REFERENCES api_keys(id) ON DELETE CASCADE,
+               folder TEXT NOT NULL,
+               PRIMARY KEY (key_id, folder)
              );",
         )?;
         let vault = Self { conn };
-        vault.set_setting_if_absent("schema_version", "1")?;
+        vault.migrate()?;
         Ok(vault)
     }
 
-    fn set_setting_if_absent(&self, key: &str, value: &str) -> Result<(), VaultError> {
+    fn migrate(&self) -> Result<(), VaultError> {
+        let mut has_folder = false;
+        {
+            let mut stmt = self.conn.prepare("PRAGMA table_info(secrets)")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            for name in rows {
+                if name? == "folder" {
+                    has_folder = true;
+                }
+            }
+        }
+        if !has_folder {
+            self.conn
+                .execute_batch("ALTER TABLE secrets ADD COLUMN folder TEXT NOT NULL DEFAULT '';")?;
+        }
         self.conn.execute(
-            "INSERT OR IGNORE INTO settings (key, value) VALUES (?1, ?2)",
-            params![key, value],
+            "INSERT INTO settings (key, value) VALUES ('schema_version', '2')
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [],
         )?;
         Ok(())
     }
@@ -227,27 +281,98 @@ impl Vault {
     }
 
     pub fn list(&self) -> Result<Vec<SecretSummary>, VaultError> {
+        self.list_filtered(None)
+    }
+
+    pub fn list_owner_folder(
+        &self,
+        folder: Option<&str>,
+    ) -> Result<Vec<SecretSummary>, VaultError> {
+        self.list_filtered(folder)
+    }
+
+    fn list_filtered(&self, folder: Option<&str>) -> Result<Vec<SecretSummary>, VaultError> {
+        let filter = match folder {
+            Some(path) => {
+                Some(access::normalize_folder(path).map_err(|_| VaultError::InvalidFolder)?)
+            }
+            None => None,
+        };
         let mut stmt = self
             .conn
-            .prepare("SELECT name, description FROM secrets ORDER BY name ASC")?;
+            .prepare("SELECT name, description, folder FROM secrets ORDER BY name ASC")?;
         let rows = stmt.query_map([], |row| {
-            Ok(SecretSummary {
-                name: row.get(0)?,
-                description: row.get(1)?,
-            })
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            out.push(row?);
+            let (name, description, secret_folder) = row?;
+            if let Some(path) = &filter {
+                if !access::folder_matches(path, &secret_folder) {
+                    continue;
+                }
+            }
+            out.push(SecretSummary { name, description });
         }
         Ok(out)
+    }
+
+    pub fn set_folder(&self, name: &str, folder: &str) -> Result<bool, VaultError> {
+        let normalized = access::normalize_folder(folder).map_err(|_| VaultError::InvalidFolder)?;
+        let changed = self.conn.execute(
+            "UPDATE secrets SET folder = ?2 WHERE name = ?1",
+            params![name, normalized],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn folders(&self) -> Result<Vec<FolderSummary>, VaultError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT folder, name FROM secrets ORDER BY folder ASC, name ASC")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for row in rows {
+            let (folder, name) = row?;
+            grouped.entry(folder).or_default().push(name);
+        }
+        Ok(grouped
+            .into_iter()
+            .map(|(folder, secrets)| FolderSummary { folder, secrets })
+            .collect())
+    }
+
+    pub fn owner_password_hash(&self) -> Result<Option<String>, VaultError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'owner_password_hash'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn set_owner_password_hash(&self, hash: &str) -> Result<(), VaultError> {
+        self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('owner_password_hash', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![hash],
+        )?;
+        Ok(())
     }
 
     pub fn get(&self, name: &str) -> Result<Option<SecretRecord>, VaultError> {
         let record = self
             .conn
             .query_row(
-                "SELECT s.name, s.description, s.source, s.value_enc, s.bw_ref, p.approval
+                "SELECT s.name, s.description, s.source, s.value_enc, s.bw_ref, p.approval, s.folder
                  FROM secrets s JOIN policies p ON p.name = s.name
                  WHERE s.name = ?1",
                 params![name],
@@ -258,6 +383,7 @@ impl Vault {
                     let value_enc: Option<Vec<u8>> = row.get(3)?;
                     let bw_ref: Option<String> = row.get(4)?;
                     let approval_raw: String = row.get(5)?;
+                    let folder: String = row.get(6)?;
                     let source = Source::parse(&source_raw).ok_or(rusqlite::Error::InvalidQuery)?;
                     let approval =
                         Approval::parse(&approval_raw).ok_or(rusqlite::Error::InvalidQuery)?;
@@ -272,6 +398,7 @@ impl Vault {
                     Ok(SecretRecord {
                         name,
                         description,
+                        folder,
                         approval,
                         value,
                     })

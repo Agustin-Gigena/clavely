@@ -149,3 +149,96 @@ fn secret_summary_has_no_extra_fields() {
     let json = serde_json::to_string(&summary).unwrap();
     assert_eq!(json, r#"{"name":"A","description":"d"}"#);
 }
+
+#[test]
+fn folders_are_stored_filtered_and_grouped() {
+    let vault = Vault::open_in_memory().unwrap();
+    vault
+        .upsert(&local("API_KEY", "key", b"x", Approval::Ask))
+        .unwrap();
+    vault
+        .upsert(&local("DEPLOY_TOKEN", "deploy", b"y", Approval::Ask))
+        .unwrap();
+    assert!(vault
+        .set_folder("DEPLOY_TOKEN", "work/clients/acme")
+        .unwrap());
+    assert!(!vault.set_folder("MISSING", "work").unwrap());
+    assert!(matches!(
+        vault.set_folder("DEPLOY_TOKEN", "work//bad"),
+        Err(VaultError::InvalidFolder)
+    ));
+    assert_eq!(vault.list().unwrap().len(), 2);
+    let work = vault.list_owner_folder(Some("work")).unwrap();
+    assert_eq!(work.len(), 1);
+    assert_eq!(work[0].name, "DEPLOY_TOKEN");
+    let folders = vault.folders().unwrap();
+    assert_eq!(folders.len(), 2);
+    assert_eq!(folders[0].folder, "");
+    assert_eq!(folders[0].secrets, vec!["API_KEY".to_string()]);
+    assert_eq!(folders[1].folder, "work/clients/acme");
+    assert_eq!(folders[1].secrets, vec!["DEPLOY_TOKEN".to_string()]);
+    assert_eq!(
+        vault.get("DEPLOY_TOKEN").unwrap().unwrap().folder,
+        "work/clients/acme"
+    );
+}
+
+#[test]
+fn owner_password_hash_roundtrips_in_settings() {
+    let vault = Vault::open_in_memory().unwrap();
+    assert!(vault.owner_password_hash().unwrap().is_none());
+    vault
+        .set_owner_password_hash("$argon2id$v=19$m=19456,t=2,p=1$hash")
+        .unwrap();
+    assert_eq!(
+        vault.owner_password_hash().unwrap().as_deref(),
+        Some("$argon2id$v=19$m=19456,t=2,p=1$hash")
+    );
+}
+
+#[test]
+fn v1_vault_migrates_without_losing_secrets() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("vault.db");
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE secrets (
+               name TEXT PRIMARY KEY,
+               description TEXT NOT NULL DEFAULT '',
+               source TEXT NOT NULL CHECK (source IN ('local','bitwarden')),
+               value_enc BLOB,
+               bw_ref TEXT
+             );
+             CREATE TABLE policies (
+               name TEXT PRIMARY KEY REFERENCES secrets(name) ON DELETE CASCADE,
+               approval TEXT NOT NULL CHECK (approval IN ('ask','auto'))
+             );
+             CREATE TABLE grants (
+               project TEXT NOT NULL, name TEXT NOT NULL,
+               command_hash BLOB NOT NULL, created_at INTEGER NOT NULL,
+               PRIMARY KEY (project, name, command_hash)
+             );
+             CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO secrets (name, description, source, value_enc)
+               VALUES ('OLD_KEY', 'old', 'local', X'00');
+             INSERT INTO policies (name, approval) VALUES ('OLD_KEY', 'ask');
+             INSERT INTO settings (key, value) VALUES ('schema_version', '1');",
+        )
+        .unwrap();
+    }
+    let vault = Vault::open(&db).unwrap();
+    assert_eq!(vault.list().unwrap().len(), 1);
+    assert_eq!(vault.get("OLD_KEY").unwrap().unwrap().folder, "");
+    drop(vault);
+    let version: String = rusqlite::Connection::open(&db)
+        .unwrap()
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'schema_version'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(version, "2");
+}

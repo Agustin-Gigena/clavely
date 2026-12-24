@@ -123,6 +123,7 @@ fn resolve_secret_decrypts_local_and_reports_decrypt_errors() {
     let record = SecretRecord {
         name: "API_KEY".into(),
         description: "d".into(),
+        folder: String::new(),
         approval: Approval::Ask,
         value: SecretValue::Local(blob.clone()),
     };
