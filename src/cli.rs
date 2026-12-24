@@ -64,9 +64,21 @@ enum Commands {
         /// Force local storage
         #[arg(long)]
         local: bool,
+        /// Folder path for the secret (defaults to root)
+        #[arg(long)]
+        folder: Option<String>,
     },
     /// List secret names and descriptions
     List {
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        folder: Option<String>,
+    },
+    /// Move a secret to another folder (use `/` for root)
+    Move { name: String, path: String },
+    /// Show folders and their direct secrets
+    Folders {
         #[arg(long)]
         json: bool,
     },
@@ -149,8 +161,11 @@ pub fn run<I: IntoIterator<Item = String>>(args: I) -> Result<i32, CliError> {
             approval,
             from_bw,
             local,
-        } => cmd_set(&name, description, approval, from_bw, local),
-        Commands::List { json } => cmd_list(json),
+            folder,
+        } => cmd_set(&name, description, approval, from_bw, local, folder),
+        Commands::List { json, folder } => cmd_list(json, folder),
+        Commands::Move { name, path } => cmd_move(&name, &path),
+        Commands::Folders { json } => cmd_folders(json),
         Commands::Approval { name, policy } => cmd_approval(&name, policy.into()),
         Commands::Rm { name } => cmd_rm(&name),
         Commands::Run { with, command } => cmd_run(&with, &command),
@@ -321,11 +336,19 @@ fn cmd_set(
     approval: Option<ApprovalArg>,
     from_bw: Option<String>,
     local: bool,
+    folder: Option<String>,
 ) -> Result<i32, CliError> {
     vault::validate_secret_name(name)
         .map_err(|_| CliError::new(2, format!("invalid secret name: {name}")))?;
     let app = open_app()?;
     require_owner(&app)?;
+    let folder = match folder {
+        Some(path) => Some(
+            access::normalize_folder(&path)
+                .map_err(|_| CliError::new(2, "folder path is invalid"))?,
+        ),
+        None => None,
+    };
     let settings = app.vault.settings().map_err(map_vault_error)?;
     let existing = app.vault.get(name).map_err(map_vault_error)?;
     let description = description
@@ -367,18 +390,26 @@ fn cmd_set(
             value,
         })
         .map_err(map_vault_error)?;
+    if let Some(folder) = folder {
+        app.vault
+            .set_folder(name, &folder)
+            .map_err(map_vault_error)?;
+    }
     println!("stored {name}");
     Ok(0)
 }
 
-fn cmd_list(json: bool) -> Result<i32, CliError> {
+fn cmd_list(json: bool, folder: Option<String>) -> Result<i32, CliError> {
     let app = open_app()?;
     let mode = access::access_auth(&app.vault).map_err(map_access_error)?;
     let secrets = match mode {
-        access::AuthMode::Owner => app.vault.list().map_err(map_vault_error)?,
+        access::AuthMode::Owner => app
+            .vault
+            .list_owner_folder(folder.as_deref())
+            .map_err(map_vault_error)?,
         access::AuthMode::Key(key_id) => app
             .vault
-            .list_for_key(key_id, None)
+            .list_for_key(key_id, folder.as_deref())
             .map_err(map_vault_error)?,
     };
     if json {
@@ -393,6 +424,42 @@ fn cmd_list(json: bool) -> Result<i32, CliError> {
             } else {
                 println!("{}\t{}", secret.name, secret.description);
             }
+        }
+    }
+    Ok(0)
+}
+
+fn cmd_move(name: &str, path: &str) -> Result<i32, CliError> {
+    let app = open_app()?;
+    require_owner(&app)?;
+    if !app.vault.set_folder(name, path).map_err(map_vault_error)? {
+        return Err(CliError::new(2, format!("no such secret: {name}")));
+    }
+    let display = access::normalize_folder(path).unwrap_or_else(|_| path.to_string());
+    println!(
+        "moved {name} to {}",
+        if display.is_empty() { "/" } else { &display }
+    );
+    Ok(0)
+}
+
+fn cmd_folders(json: bool) -> Result<i32, CliError> {
+    let app = open_app()?;
+    require_owner(&app)?;
+    let folders = app.vault.folders().map_err(map_vault_error)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&folders).map_err(|e| CliError::new(2, e.to_string()))?
+        );
+    } else {
+        for folder in folders {
+            let display = if folder.folder.is_empty() {
+                "/"
+            } else {
+                &folder.folder
+            };
+            println!("{}: {}", display, folder.secrets.join(", "));
         }
     }
     Ok(0)

@@ -394,3 +394,73 @@ fn skill_prints_frontmatter_and_usage() {
     assert!(text.contains("sh -c 'curl"));
     assert!(text.contains("clavely list --json"));
 }
+
+#[test]
+fn folders_can_be_set_moved_listed_and_filtered() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let out = run_cli(
+        home,
+        &["init", "--storage", "local", "--default-approval", "auto"],
+        None,
+    );
+    assert!(out.status.success(), "init failed: {}", stderr(&out));
+
+    let out = run_cli(
+        home,
+        &[
+            "set",
+            "API_KEY",
+            "--description",
+            "root key",
+            "--folder",
+            "work/clients",
+        ],
+        Some(b"value-one"),
+    );
+    assert!(out.status.success(), "set failed: {}", stderr(&out));
+
+    let out = run_cli(
+        home,
+        &["set", "OTHER_KEY", "--folder", "work"],
+        Some(b"value-two"),
+    );
+    assert!(out.status.success(), "set failed: {}", stderr(&out));
+
+    let out = run_cli(home, &["list", "--folder", "work", "--json"], None);
+    assert!(out.status.success());
+    let listed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let names: Vec<&str> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["API_KEY", "OTHER_KEY"]);
+
+    let out = run_cli(home, &["folders", "--json"], None);
+    assert!(out.status.success());
+    let folders: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(folders[0]["folder"], "work");
+    assert_eq!(folders[1]["folder"], "work/clients");
+
+    let out = run_cli(home, &["move", "API_KEY", "/"], None);
+    assert!(out.status.success(), "move failed: {}", stderr(&out));
+    let out = run_cli(home, &["list", "--folder", "work", "--json"], None);
+    let listed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let names: Vec<&str> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["OTHER_KEY"]);
+
+    let out = run_cli(
+        home,
+        &["set", "NEW_KEY", "--folder", "bad//path"],
+        Some(b"x"),
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("folder path is invalid"));
+}
