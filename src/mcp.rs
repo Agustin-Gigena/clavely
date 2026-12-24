@@ -5,6 +5,7 @@ use rmcp::{
 };
 use serde::Deserialize;
 
+use crate::access::{self, API_KEY_ENV};
 use crate::app::{self, App, AppError};
 use crate::approval::{self, TtyPrompter};
 use crate::keystore;
@@ -20,7 +21,15 @@ struct RunCommandParams {
 }
 
 #[derive(Clone)]
-pub struct ClavelyServer;
+enum ServerAuth {
+    Owner,
+    Key(Vec<u8>),
+}
+
+#[derive(Clone)]
+pub struct ClavelyServer {
+    auth: ServerAuth,
+}
 
 #[tool_router]
 impl ClavelyServer {
@@ -28,7 +37,7 @@ impl ClavelyServer {
         description = "List stored secret names and descriptions. Secret values are never returned."
     )]
     fn list_secrets(&self) -> Result<CallToolResult, McpError> {
-        match list_secrets_impl() {
+        match list_secrets_impl(&self.auth) {
             Ok(json) => Ok(CallToolResult::success(vec![ContentBlock::text(json)])),
             Err(message) => Ok(CallToolResult::error(vec![ContentBlock::text(message)])),
         }
@@ -41,7 +50,7 @@ impl ClavelyServer {
         &self,
         Parameters(params): Parameters<RunCommandParams>,
     ) -> Result<CallToolResult, McpError> {
-        match run_command_impl(&params.command, &params.secrets) {
+        match run_command_impl(&self.auth, &params.command, &params.secrets) {
             Ok(json) => Ok(CallToolResult::success(vec![ContentBlock::text(json)])),
             Err(message) => Ok(CallToolResult::error(vec![ContentBlock::text(message)])),
         }
@@ -54,21 +63,49 @@ impl ClavelyServer {
 )]
 impl ServerHandler for ClavelyServer {}
 
-fn list_secrets_impl() -> Result<String, String> {
-    let home = app::home_dir();
-    let db = app::db_path(&home);
+fn open_vault(home: &std::path::Path) -> Result<Vault, String> {
+    let db = app::db_path(home);
     if !db.exists() {
         return Err(format!("clavely: {}", AppError::NotInitialized));
     }
-    let vault = Vault::open(&db).map_err(|e| format!("clavely: {e}"))?;
-    let secrets = vault.list().map_err(|e| format!("clavely: {e}"))?;
+    Vault::open(&db).map_err(|e| format!("clavely: {e}"))
+}
+
+fn list_secrets_impl(auth: &ServerAuth) -> Result<String, String> {
+    let home = app::home_dir();
+    let vault = open_vault(&home)?;
+    let secrets = match auth {
+        ServerAuth::Owner => vault.list().map_err(|e| format!("clavely: {e}"))?,
+        ServerAuth::Key(hash) => {
+            let id = vault
+                .authenticate_api_key(hash)
+                .map_err(|e| format!("clavely: {e}"))?
+                .ok_or_else(|| "clavely: invalid API key".to_string())?;
+            vault
+                .list_for_key(id, None)
+                .map_err(|e| format!("clavely: {e}"))?
+        }
+    };
     serde_json::to_string(&secrets).map_err(|e| format!("clavely: {e}"))
 }
 
-fn run_command_impl(command: &str, secrets: &[String]) -> Result<String, String> {
+fn run_command_impl(
+    auth: &ServerAuth,
+    command: &str,
+    secrets: &[String],
+) -> Result<String, String> {
     let home = app::home_dir();
     let store = keystore::default_keystore(&home);
     let app = App::open(&home, store.as_ref()).map_err(|e| format!("clavely: {e}"))?;
+    let key_id = match auth {
+        ServerAuth::Owner => None,
+        ServerAuth::Key(hash) => Some(
+            app.vault
+                .authenticate_api_key(hash)
+                .map_err(|e| format!("clavely: {e}"))?
+                .ok_or_else(|| "clavely: invalid API key".to_string())?,
+        ),
+    };
     let cwd = std::env::current_dir().map_err(|e| format!("clavely: {e}"))?;
     let project = approval::project_root(&cwd);
     let prompter = TtyPrompter;
@@ -83,7 +120,7 @@ fn run_command_impl(command: &str, secrets: &[String]) -> Result<String, String>
             argv: &argv,
             secret_names: secrets,
             stdin: std::process::Stdio::null(),
-            key_id: None,
+            key_id,
         },
         &mut sink,
     )
@@ -113,11 +150,32 @@ fn shell_argv(command: &str) -> Vec<String> {
 }
 
 pub fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let home = app::home_dir();
+    let db = app::db_path(&home);
+    if !db.exists() {
+        return Err(format!("clavely: {}", AppError::NotInitialized).into());
+    }
+    let store = keystore::default_keystore(&home);
+    let app = App::open(&home, store.as_ref())?;
+    let auth = if let Some(token) = std::env::var_os(API_KEY_ENV) {
+        let hash = access::api_key_hash(&token.to_string_lossy()).map_err(|e| e.to_string())?;
+        if app.vault.authenticate_api_key(&hash)?.is_none() {
+            return Err("clavely: invalid API key".into());
+        }
+        ServerAuth::Key(hash)
+    } else {
+        access::owner_auth(&app.vault)?;
+        ServerAuth::Owner
+    };
+    drop(app);
+
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     runtime.block_on(async {
-        let service = ClavelyServer.serve(rmcp::transport::stdio()).await?;
+        let service = ClavelyServer { auth }
+            .serve(rmcp::transport::stdio())
+            .await?;
         service.waiting().await?;
         Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
     })
