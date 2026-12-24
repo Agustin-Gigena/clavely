@@ -43,6 +43,25 @@ fn folder_paths_normalize_validate_and_match_subtrees() {
 }
 
 #[test]
+fn folder_path_length_limits() {
+    let segment = "a".repeat(64);
+    assert!(normalize_folder(&segment).is_ok());
+    assert!(matches!(
+        normalize_folder(&"a".repeat(65)),
+        Err(AccessError::InvalidFolder)
+    ));
+    let at_limit = format!("{segment}/{segment}/{segment}/{}", "b".repeat(61));
+    assert_eq!(at_limit.len(), 256);
+    assert_eq!(normalize_folder(&at_limit).unwrap(), at_limit);
+    let too_long = format!("{segment}/{segment}/{segment}/{segment}");
+    assert!(too_long.len() > 256);
+    assert!(matches!(
+        normalize_folder(&too_long),
+        Err(AccessError::InvalidFolder)
+    ));
+}
+
+#[test]
 fn generated_api_keys_have_expected_format_and_hash() {
     let (token, hash) = generate_api_key();
     assert!(token.starts_with("clv_"));

@@ -149,34 +149,80 @@ fn shell_argv(command: &str) -> Vec<String> {
     vec!["sh".to_string(), "-c".to_string(), command.to_string()]
 }
 
-pub fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+#[derive(Debug)]
+pub struct StartupError {
+    code: i32,
+    message: String,
+}
+
+impl StartupError {
+    fn new(code: i32, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
+    pub fn exit_code(&self) -> i32 {
+        self.code
+    }
+}
+
+impl std::fmt::Display for StartupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message)
+    }
+}
+
+impl std::error::Error for StartupError {}
+
+fn app_startup_error(err: AppError) -> StartupError {
+    let code = match &err {
+        AppError::KeyStore(_) | AppError::Vault(_) => 5,
+        _ => 2,
+    };
+    StartupError::new(code, err.to_string())
+}
+
+pub fn serve() -> Result<(), StartupError> {
     let home = app::home_dir();
     let db = app::db_path(&home);
     if !db.exists() {
-        return Err(format!("clavely: {}", AppError::NotInitialized).into());
+        return Err(StartupError::new(2, AppError::NotInitialized.to_string()));
     }
     let store = keystore::default_keystore(&home);
-    let app = App::open(&home, store.as_ref())?;
+    let app = App::open(&home, store.as_ref()).map_err(app_startup_error)?;
     let auth = if let Some(token) = std::env::var_os(API_KEY_ENV) {
-        let hash = access::api_key_hash(&token.to_string_lossy()).map_err(|e| e.to_string())?;
-        if app.vault.authenticate_api_key(&hash)?.is_none() {
-            return Err("clavely: invalid API key".into());
+        let hash = access::api_key_hash(&token.to_string_lossy())
+            .map_err(|e| StartupError::new(e.exit_code(), e.to_string()))?;
+        let exists = app
+            .vault
+            .authenticate_api_key(&hash)
+            .map_err(|e| StartupError::new(5, e.to_string()))?;
+        if exists.is_none() {
+            return Err(StartupError::new(2, "invalid API key"));
         }
         ServerAuth::Key(hash)
     } else {
-        access::owner_auth(&app.vault)?;
+        access::owner_auth(&app.vault)
+            .map_err(|e| StartupError::new(e.exit_code(), e.to_string()))?;
         ServerAuth::Owner
     };
     drop(app);
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
-        .build()?;
+        .build()
+        .map_err(|e| StartupError::new(2, e.to_string()))?;
     runtime.block_on(async {
         let service = ClavelyServer { auth }
             .serve(rmcp::transport::stdio())
-            .await?;
-        service.waiting().await?;
-        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+            .await
+            .map_err(|e| StartupError::new(2, e.to_string()))?;
+        service
+            .waiting()
+            .await
+            .map_err(|e| StartupError::new(2, e.to_string()))?;
+        Ok::<(), StartupError>(())
     })
 }

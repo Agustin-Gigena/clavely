@@ -583,6 +583,154 @@ fn api_key_creation_requires_owner_and_valid_scopes() {
 }
 
 #[test]
+fn set_without_folder_preserves_existing_folder_and_new_secrets_default_to_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    assert!(run_cli(
+        home,
+        &["init", "--storage", "local", "--default-approval", "auto"],
+        None
+    )
+    .status
+    .success());
+
+    let out = run_cli(
+        home,
+        &["set", "API_KEY", "--folder", "work/clients"],
+        Some(b"value-one"),
+    );
+    assert!(out.status.success(), "set failed: {}", stderr(&out));
+    let out = run_cli(home, &["set", "API_KEY"], Some(b"value-two"));
+    assert!(out.status.success(), "update failed: {}", stderr(&out));
+    let out = run_cli(home, &["set", "NEW_KEY"], Some(b"value-three"));
+    assert!(out.status.success(), "set failed: {}", stderr(&out));
+
+    let out = run_cli(home, &["list", "--folder", "work/clients", "--json"], None);
+    assert!(out.status.success());
+    let listed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let names: Vec<&str> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["API_KEY"]);
+
+    let out = run_cli(home, &["folders", "--json"], None);
+    assert!(out.status.success());
+    let folders: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let folders = folders.as_array().unwrap();
+    assert_eq!(folders.len(), 2);
+    assert_eq!(folders[0]["folder"], "");
+    assert_eq!(folders[0]["secrets"], json!(["NEW_KEY"]));
+    assert_eq!(folders[1]["folder"], "work/clients");
+    assert_eq!(folders[1]["secrets"], json!(["API_KEY"]));
+}
+
+#[test]
+fn scoped_run_denies_out_of_scope_and_ask_without_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    assert!(run_cli(
+        home,
+        &["init", "--storage", "local", "--default-approval", "ask"],
+        None
+    )
+    .status
+    .success());
+    assert!(run_cli(home, &["set", "API_KEY"], Some(b"secret-one"))
+        .status
+        .success());
+    assert!(run_cli(home, &["set", "OTHER_KEY"], Some(b"secret-two"))
+        .status
+        .success());
+    let created = run_cli(home, &["key", "create", "bot", "--secret", "API_KEY"], None);
+    assert!(
+        created.status.success(),
+        "key create failed: {}",
+        stderr(&created)
+    );
+    let token = String::from_utf8(created.stdout)
+        .unwrap()
+        .trim()
+        .to_string();
+
+    let out = run_cli_env(
+        home,
+        &[
+            "run",
+            "--with",
+            "API_KEY,OTHER_KEY",
+            "--",
+            "sh",
+            "-c",
+            "true",
+        ],
+        None,
+        &[
+            ("CLAVELY_API_KEY", token.as_str()),
+            ("CLAVELY_TEST_NO_TTY", "1"),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(2));
+    let denied_stderr = stderr(&out);
+    assert!(denied_stderr.contains("unknown secret: OTHER_KEY"));
+    assert!(!denied_stderr.contains("the agent wants to use these secrets"));
+
+    let marker = home.join("marker");
+    let command = format!("touch '{}'", marker.display());
+    let out = run_cli_env(
+        home,
+        &[
+            "run",
+            "--with",
+            "API_KEY",
+            "--",
+            "sh",
+            "-c",
+            command.as_str(),
+        ],
+        None,
+        &[
+            ("CLAVELY_API_KEY", token.as_str()),
+            ("CLAVELY_TEST_NO_TTY", "1"),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(3));
+    assert!(stderr(&out).contains("denied"));
+    assert!(!marker.exists());
+}
+
+#[test]
+fn failed_init_leaves_no_vault() {
+    let dir = tempfile::tempdir().unwrap();
+    let weak_home = dir.path().join("weak");
+    let out = run_cli_env(
+        &weak_home,
+        &["init", "--storage", "local", "--default-approval", "auto"],
+        None,
+        &[("CLAVELY_TEST_OWNER_PASSWORD", "short")],
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("at least 12 characters"));
+    assert!(!weak_home.join("vault.db").exists());
+
+    let no_tty_home = dir.path().join("no-tty");
+    let out = run_cli_env(
+        &no_tty_home,
+        &["init", "--storage", "local", "--default-approval", "auto"],
+        None,
+        &[
+            ("CLAVELY_TEST_OWNER_PASSWORD", ""),
+            ("CLAVELY_TEST_NO_TTY", "1"),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("owner authentication requires a terminal"));
+    assert!(!no_tty_home.join("vault.db").exists());
+}
+
+#[test]
 fn run_child_does_not_inherit_api_key_env() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();

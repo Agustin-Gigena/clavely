@@ -355,9 +355,16 @@ fn cmd_init(
         ensure_bitwarden_ready()?;
     }
     let home = app::home_dir();
+    let db = app::db_path(&home);
+    if db.exists() {
+        return Err(map_app_error(AppError::AlreadyInitialized(db)));
+    }
+    let owner_hash = access::new_owner_password_hash().map_err(map_access_error)?;
     let store = keystore::default_keystore(&home);
     let app = App::init(&home, store.as_ref()).map_err(map_app_error)?;
-    access::init_owner_password(&app.vault).map_err(map_access_error)?;
+    app.vault
+        .set_owner_password_hash(&owner_hash)
+        .map_err(map_vault_error)?;
     app.vault
         .save_settings(&settings)
         .map_err(map_vault_error)?;
@@ -668,6 +675,6 @@ fn cmd_skill() -> Result<i32, CliError> {
 }
 
 fn cmd_mcp() -> Result<i32, CliError> {
-    crate::mcp::serve().map_err(|e| CliError::new(2, e.to_string()))?;
+    crate::mcp::serve().map_err(|e| CliError::new(e.exit_code(), e.to_string()))?;
     Ok(0)
 }

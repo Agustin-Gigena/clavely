@@ -158,14 +158,18 @@ fn read_password(prompt: &str) -> Option<Zeroizing<String>> {
     rpassword::prompt_password(prompt).ok().map(Zeroizing::new)
 }
 
-fn set_new_owner_password(vault: &Vault) -> Result<(), AccessError> {
+pub fn new_owner_password_hash() -> Result<String, AccessError> {
     let first = read_password("Set clavely owner password: ").ok_or(AccessError::NoTerminal)?;
     let second =
         read_password("Confirm clavely owner password: ").ok_or(AccessError::NoTerminal)?;
     if *first != *second {
         return Err(AccessError::PasswordMismatch);
     }
-    let hash = hash_owner_password(&first)?;
+    hash_owner_password(&first)
+}
+
+fn set_new_owner_password(vault: &Vault) -> Result<(), AccessError> {
+    let hash = new_owner_password_hash()?;
     vault.set_owner_password_hash(&hash)?;
     Ok(())
 }
@@ -187,11 +191,6 @@ pub fn reject_api_key_env() -> Result<(), AccessError> {
     } else {
         Ok(())
     }
-}
-
-pub fn init_owner_password(vault: &Vault) -> Result<(), AccessError> {
-    reject_api_key_env()?;
-    set_new_owner_password(vault)
 }
 
 pub fn owner_auth(vault: &Vault) -> Result<(), AccessError> {

@@ -224,16 +224,23 @@ fn v1_vault_migrates_without_losing_secrets() {
              INSERT INTO secrets (name, description, source, value_enc)
                VALUES ('OLD_KEY', 'old', 'local', X'00');
              INSERT INTO policies (name, approval) VALUES ('OLD_KEY', 'ask');
-             INSERT INTO settings (key, value) VALUES ('schema_version', '1');",
+             INSERT INTO grants (project, name, command_hash, created_at)
+               VALUES ('/proj', 'OLD_KEY', X'AB', 123);
+             INSERT INTO settings (key, value) VALUES ('schema_version', '1');
+             INSERT INTO settings (key, value) VALUES ('local_enabled', 'false');",
         )
         .unwrap();
     }
     let vault = Vault::open(&db).unwrap();
     assert_eq!(vault.list().unwrap().len(), 1);
-    assert_eq!(vault.get("OLD_KEY").unwrap().unwrap().folder, "");
+    let record = vault.get("OLD_KEY").unwrap().unwrap();
+    assert_eq!(record.folder, "");
+    assert_eq!(record.approval, Approval::Ask);
+    assert!(vault.has_grant("/proj", "OLD_KEY", &[0xAB]).unwrap());
+    assert!(!vault.settings().unwrap().local_enabled);
     drop(vault);
-    let version: String = rusqlite::Connection::open(&db)
-        .unwrap()
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let version: String = conn
         .query_row(
             "SELECT value FROM settings WHERE key = 'schema_version'",
             [],
@@ -241,6 +248,16 @@ fn v1_vault_migrates_without_losing_secrets() {
         )
         .unwrap();
     assert_eq!(version, "2");
+    for table in ["api_keys", "api_key_secret_grants", "api_key_folder_grants"] {
+        let exists: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                [table],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(exists, 1, "missing migrated table {table}");
+    }
 }
 
 #[test]
@@ -295,6 +312,21 @@ fn api_key_grant_revoke_delete_and_cascade() {
     assert!(vault.key_delete("bot").unwrap());
     assert!(!vault.key_delete("bot").unwrap());
     assert_eq!(vault.authenticate_api_key(&[1u8; 32]).unwrap(), None);
+}
+
+#[test]
+fn deleting_secret_cascades_api_key_secret_grants() {
+    let vault = Vault::open_in_memory().unwrap();
+    vault.upsert(&local("A", "", b"a", Approval::Ask)).unwrap();
+    vault
+        .key_create("bot", &[2u8; 32], &["A".to_string()], &[])
+        .unwrap();
+    let id = vault.authenticate_api_key(&[2u8; 32]).unwrap().unwrap();
+    assert_eq!(vault.key_list().unwrap()[0].secrets, vec!["A".to_string()]);
+    assert!(vault.remove("A").unwrap());
+    assert!(vault.key_list().unwrap()[0].secrets.is_empty());
+    assert!(!vault.key_allows(id, "A", "").unwrap());
+    assert_eq!(vault.authenticate_api_key(&[2u8; 32]).unwrap(), Some(id));
 }
 
 #[test]

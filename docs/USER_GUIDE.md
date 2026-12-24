@@ -9,8 +9,8 @@ This guide covers installation, daily use, approval rules, Bitwarden, agent inte
 - [Requirements and installation](#requirements-and-installation)
 - [First-time setup](#first-time-setup)
 - [Storing secrets](#storing-secrets)
-- [Listing and removing secrets](#listing-and-removing-secrets)
 - [Folders, owner auth, and scoped API keys](#folders-owner-auth-and-scoped-api-keys)
+- [Listing and removing secrets](#listing-and-removing-secrets)
 - [Running commands with secrets](#running-commands-with-secrets)
 - [Approval and grants](#approval-and-grants)
 - [Bitwarden](#bitwarden)
@@ -64,7 +64,7 @@ For scripts, pass the storage and approval flags to skip the first two questions
 clavely init --storage local --default-approval ask
 ```
 
-Vaults created by v0.1 migrate automatically to schema v2 when first opened. They have no owner password yet; the next owner command (for example `clavely set`, `clavely owner passwd`, or `clavely key create`) prompts to set one before continuing.
+Vaults created by v0.1 migrate automatically to schema v2 when first opened. They have no owner password yet; the first command that needs owner authentication (for example `clavely set`, `clavely list`, or `clavely owner passwd`) prompts you to create one (12+ characters, entered twice on `/dev/tty`) before continuing.
 
 Storage modes:
 
@@ -135,7 +135,7 @@ clavely folders --json
 clavely list --folder work
 ```
 
-A secret is always in exactly one folder (root when `--folder` is omitted). `--folder` on `list` matches that folder and its descendants.
+A secret is always in exactly one folder. New secrets without `--folder` go to the root folder; replacing an existing secret without `--folder` keeps its current folder. `--folder` on `list` matches that folder and its descendants.
 
 ### Owner password
 
@@ -389,7 +389,7 @@ Back up the vault file and the master keyring entry together. A copied `vault.db
 
 | Command | Description |
 | --- | --- |
-| `clavely init [--storage local\|bitwarden\|both] [--default-approval ask\|auto]` | Create the vault and master key, and set the owner password (12+ chars on `/dev/tty`). Interactive with a TTY; the two flags are required without one. |
+| `clavely init [--storage local\|bitwarden\|both] [--default-approval ask\|auto]` | Create the vault and master key, and set the owner password (12+ chars, hidden prompt on `/dev/tty`). `--storage` and `--default-approval` are required when stdin is not a TTY; setting the owner password still requires `/dev/tty`. |
 | `clavely owner passwd` | Set or change the owner password (verifies the current password first). |
 | `clavely set NAME [--description TEXT] [--approval ask\|auto] [--from-bw "item[/field]"] [--local] [--folder PATH]` | Create or replace a secret. Local values come from a hidden terminal prompt or stdin. |
 | `clavely list [--json] [--folder PATH]` | Print secret names and descriptions only, optionally within a folder subtree. |

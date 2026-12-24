@@ -2,6 +2,7 @@
 
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use clavely::access::API_KEY_ENV;
@@ -10,6 +11,15 @@ const TEST_OWNER_PASSWORD: &str = "owner-test-password-123";
 
 fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_clavely")
+}
+
+fn owner_cmd(home: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new(bin());
+    cmd.args(args)
+        .env("CLAVELY_HOME", home)
+        .env("CLAVELY_TEST_OWNER_PASSWORD", TEST_OWNER_PASSWORD)
+        .env_remove(API_KEY_ENV);
+    cmd
 }
 
 fn send(stdin: &mut impl Write, msg: &Value) {
@@ -29,27 +39,43 @@ fn recv_response(reader: &mut impl BufRead, id: i64) -> Value {
     }
 }
 
+fn list_names(stdin: &mut impl Write, stdout: &mut impl BufRead, id: i64) -> Vec<String> {
+    send(
+        stdin,
+        &json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": { "name": "list_secrets", "arguments": {} }
+        }),
+    );
+    let listed = recv_response(stdout, id);
+    let secrets: Value =
+        serde_json::from_str(listed["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    secrets
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
 #[test]
 fn mcp_exposes_two_tools_and_redacts_command_output() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
 
-    let out = Command::new(bin())
-        .args(["init", "--storage", "local", "--default-approval", "auto"])
-        .env("CLAVELY_HOME", home)
-        .env("CLAVELY_TEST_OWNER_PASSWORD", TEST_OWNER_PASSWORD)
-        .output()
-        .unwrap();
+    let out = owner_cmd(
+        home,
+        &["init", "--storage", "local", "--default-approval", "auto"],
+    )
+    .output()
+    .unwrap();
     assert!(
         out.status.success(),
         "init failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
 
-    let mut set = Command::new(bin())
-        .args(["set", "API_KEY", "--description", "demo"])
-        .env("CLAVELY_HOME", home)
-        .env("CLAVELY_TEST_OWNER_PASSWORD", TEST_OWNER_PASSWORD)
+    let mut set = owner_cmd(home, &["set", "API_KEY", "--description", "demo"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -67,11 +93,8 @@ fn mcp_exposes_two_tools_and_redacts_command_output() {
         String::from_utf8_lossy(&out.stderr)
     );
 
-    let mut server = Command::new(bin())
-        .arg("mcp")
-        .env("CLAVELY_HOME", home)
+    let mut server = owner_cmd(home, &["mcp"])
         .env("CLAVELY_TEST_NO_TTY", "1")
-        .env("CLAVELY_TEST_OWNER_PASSWORD", TEST_OWNER_PASSWORD)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -169,27 +192,44 @@ fn mcp_exposes_two_tools_and_redacts_command_output() {
 fn mcp_without_vault_fails_without_creating_vault() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("fresh");
-    let out = Command::new(bin())
-        .arg("mcp")
-        .env("CLAVELY_HOME", &home)
-        .env("CLAVELY_TEST_OWNER_PASSWORD", TEST_OWNER_PASSWORD)
-        .output()
-        .unwrap();
+    let out = owner_cmd(&home, &["mcp"]).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("not initialized"));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("not initialized"));
+    assert!(!err.contains("clavely: clavely:"));
     assert!(!home.join("vault.db").exists());
+}
+
+#[test]
+fn mcp_with_missing_master_key_exits_5() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let init = owner_cmd(
+        home,
+        &["init", "--storage", "local", "--default-approval", "auto"],
+    )
+    .output()
+    .unwrap();
+    assert!(init.status.success());
+    std::fs::remove_file(home.join("master.key")).unwrap();
+
+    let out = owner_cmd(home, &["mcp"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(5));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("master key"));
+    assert!(!err.contains("clavely: clavely:"));
 }
 
 #[test]
 fn scoped_mcp_key_filters_tools_and_revokes_dynamically() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
-    let init = Command::new(bin())
-        .args(["init", "--storage", "local", "--default-approval", "auto"])
-        .env("CLAVELY_HOME", home)
-        .env("CLAVELY_TEST_OWNER_PASSWORD", TEST_OWNER_PASSWORD)
-        .output()
-        .unwrap();
+    let init = owner_cmd(
+        home,
+        &["init", "--storage", "local", "--default-approval", "auto"],
+    )
+    .output()
+    .unwrap();
     assert!(
         init.status.success(),
         "{}",
@@ -197,10 +237,7 @@ fn scoped_mcp_key_filters_tools_and_revokes_dynamically() {
     );
 
     for (name, value) in [("API_KEY", "secret-one"), ("OTHER_KEY", "secret-two")] {
-        let mut child = Command::new(bin())
-            .args(["set", name])
-            .env("CLAVELY_HOME", home)
-            .env("CLAVELY_TEST_OWNER_PASSWORD", TEST_OWNER_PASSWORD)
+        let mut child = owner_cmd(home, &["set", name])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -215,10 +252,7 @@ fn scoped_mcp_key_filters_tools_and_revokes_dynamically() {
         assert!(child.wait_with_output().unwrap().status.success());
     }
 
-    let created = Command::new(bin())
-        .args(["key", "create", "bot", "--secret", "API_KEY"])
-        .env("CLAVELY_HOME", home)
-        .env("CLAVELY_TEST_OWNER_PASSWORD", TEST_OWNER_PASSWORD)
+    let created = owner_cmd(home, &["key", "create", "bot", "--secret", "API_KEY"])
         .output()
         .unwrap();
     assert!(
@@ -296,12 +330,7 @@ fn scoped_mcp_key_filters_tools_and_revokes_dynamically() {
     let denied = recv_response(&mut stdout, 4);
     assert_eq!(denied["result"]["isError"], true);
 
-    let deleted = Command::new(bin())
-        .args(["key", "delete", "bot"])
-        .env("CLAVELY_HOME", home)
-        .env("CLAVELY_TEST_OWNER_PASSWORD", TEST_OWNER_PASSWORD)
-        .output()
-        .unwrap();
+    let deleted = owner_cmd(home, &["key", "delete", "bot"]).output().unwrap();
     assert!(deleted.status.success());
 
     send(
@@ -317,6 +346,132 @@ fn scoped_mcp_key_filters_tools_and_revokes_dynamically() {
         .as_str()
         .unwrap()
         .contains("invalid API key"));
+
+    drop(stdin);
+    let _ = server.kill();
+    let _ = server.wait();
+}
+
+#[test]
+fn scoped_mcp_key_sees_live_grant_and_folder_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let init = owner_cmd(
+        home,
+        &["init", "--storage", "local", "--default-approval", "auto"],
+    )
+    .output()
+    .unwrap();
+    assert!(
+        init.status.success(),
+        "{}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+
+    for (name, value) in [("ROOT_KEY", "one"), ("MOVED_KEY", "two")] {
+        let mut child = owner_cmd(home, &["set", name])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(value.as_bytes())
+            .unwrap();
+        assert!(child.wait_with_output().unwrap().status.success());
+    }
+
+    let created = owner_cmd(home, &["key", "create", "bot", "--folder", "work"])
+        .output()
+        .unwrap();
+    assert!(
+        created.status.success(),
+        "{}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let token = String::from_utf8(created.stdout)
+        .unwrap()
+        .trim()
+        .to_string();
+
+    let mut server = Command::new(bin())
+        .arg("mcp")
+        .env("CLAVELY_HOME", home)
+        .env(API_KEY_ENV, &token)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = server.stdin.take().unwrap();
+    let mut stdout = BufReader::new(server.stdout.take().unwrap());
+    send(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": { "protocolVersion": "2025-06-18", "capabilities": {},
+                "clientInfo": { "name": "clavely-test", "version": "0.2.0" } }
+        }),
+    );
+    assert!(recv_response(&mut stdout, 1).get("result").is_some());
+    send(
+        &mut stdin,
+        &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+    );
+
+    assert!(list_names(&mut stdin, &mut stdout, 2).is_empty());
+
+    let granted = owner_cmd(home, &["key", "grant", "bot", "--secret", "ROOT_KEY"])
+        .output()
+        .unwrap();
+    assert!(granted.status.success());
+    assert_eq!(
+        list_names(&mut stdin, &mut stdout, 3),
+        vec!["ROOT_KEY".to_string()]
+    );
+
+    let moved = owner_cmd(home, &["move", "MOVED_KEY", "work/clients"])
+        .output()
+        .unwrap();
+    assert!(moved.status.success());
+    let mut new_secret = owner_cmd(home, &["set", "NEW_KEY", "--folder", "work/sub"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    new_secret
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"three")
+        .unwrap();
+    assert!(new_secret.wait_with_output().unwrap().status.success());
+    assert_eq!(
+        list_names(&mut stdin, &mut stdout, 4),
+        vec![
+            "MOVED_KEY".to_string(),
+            "NEW_KEY".to_string(),
+            "ROOT_KEY".to_string()
+        ]
+    );
+
+    send(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+            "params": { "name": "run_command", "arguments": {
+                "command": "printf %s \"$NEW_KEY\"", "secrets": ["NEW_KEY"]
+            } }
+        }),
+    );
+    let called = recv_response(&mut stdout, 5);
+    let payload: Value =
+        serde_json::from_str(called["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(payload["stdout"], "[redacted:NEW_KEY]");
 
     drop(stdin);
     let _ = server.kill();

@@ -52,7 +52,7 @@ clavely list --json
 clavely run --with OPENAI_API_KEY -- sh -c 'curl -sS https://api.openai.com/v1/models -H "Authorization: Bearer $OPENAI_API_KEY"'
 ```
 
-With a TTY, `clavely init` asks for the owner password twice with hidden input, and `clavely set NAME` prompts for the value with hidden input instead of reading stdin. Values and passwords are never passed as command-line arguments or written to shell history.
+`clavely init` asks for the owner password twice with hidden input on `/dev/tty`, and `clavely set NAME` prompts for the value with hidden input in a terminal instead of reading stdin. Values and passwords are never passed as command-line arguments or written to shell history.
 
 Owner commands (`set`, `move`, `folders`, `approval`, `rm`, `key`, `owner passwd`) require interactive owner authentication on `/dev/tty` and refuse to run while `CLAVELY_API_KEY` is set. `list`, `run`, and `mcp` accept either the owner password or a scoped API key; without either credential they fail.
 
@@ -138,7 +138,7 @@ There is no tool to read a value. Approval prompts go to `/dev/tty`; if no termi
 
 | Command | Description |
 | --- | --- |
-| `clavely init [--storage local\|bitwarden\|both] [--default-approval ask\|auto]` | Create the vault and master key, and set the owner password (12+ chars, hidden prompt). Interactive when stdin is a TTY; flags are required otherwise. |
+| `clavely init [--storage local\|bitwarden\|both] [--default-approval ask\|auto]` | Create the vault and master key, and set the owner password (12+ chars, hidden prompt on `/dev/tty`). `--storage` and `--default-approval` are required when stdin is not a TTY; setting the owner password still requires `/dev/tty`. |
 | `clavely owner passwd` | Set or change the owner password (verifies the current one first). |
 | `clavely set NAME [--description TEXT] [--approval ask\|auto] [--from-bw "item[/field]"] [--local] [--folder PATH]` | Create or replace a secret. Local values come from a hidden prompt or stdin. |
 | `clavely list [--json] [--folder PATH]` | List only `name` and `description`, optionally within a folder subtree. |
@@ -157,7 +157,7 @@ There is no tool to read a value. Approval prompts go to `/dev/tty`; if no termi
 
 Exit codes: `0` success (or the child's exit code for `run`), `2` usage/config/auth/scope/I/O error, `3` denied by the user or no approval terminal available, `4` secret resolution failure (Bitwarden), `5` keyring/cipher/vault failure.
 
-Vaults created by v0.1 migrate automatically to schema v2 on first open; the next owner command asks for the owner password (12+ chars) and stores its Argon2id hash.
+Vaults created by v0.1 migrate automatically to schema v2 on first open. They have no owner password yet; the first command that needs owner authentication prompts you to create one (12+ chars on `/dev/tty`) and stores its Argon2id hash.
 
 ## Approval
 

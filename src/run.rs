@@ -107,7 +107,7 @@ pub fn execute(req: RunRequest<'_>, sink: &mut dyn Sink) -> Result<i32, RunError
         value: Zeroizing<String>,
     }
 
-    let mut pending: Vec<Pending> = Vec::with_capacity(names.len());
+    let mut records = Vec::with_capacity(names.len());
     for name in &names {
         let record = req
             .vault
@@ -123,6 +123,10 @@ pub fn execute(req: RunRequest<'_>, sink: &mut dyn Sink) -> Result<i32, RunError
                 return Err(RunError::Usage(format!("unknown secret: {name}")));
             }
         }
+        records.push(record);
+    }
+    let mut pending: Vec<Pending> = Vec::with_capacity(records.len());
+    for record in records {
         let value = providers::resolve_secret(req.cipher, &record).map_err(|e| match e {
             ResolveError::Decrypt(_) => RunError::Vault("decryption failed".into()),
             ResolveError::Bitwarden(err) => RunError::Resolve(err.to_string()),

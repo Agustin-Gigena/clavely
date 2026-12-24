@@ -289,6 +289,48 @@ fn stdio_sink_writes_without_panicking() {
 }
 
 #[test]
+fn scoped_key_checks_scope_before_resolving_values() {
+    let (vault, cipher, dir) = setup(Approval::Auto);
+    for name in ["IN_SCOPE", "OUT_OF_SCOPE"] {
+        vault
+            .upsert(&NewSecret {
+                name: name.into(),
+                description: String::new(),
+                approval: Approval::Auto,
+                value: SecretValue::Local(vec![0u8; 5]),
+            })
+            .unwrap();
+    }
+    vault
+        .key_create("bot", &[6u8; 32], &["IN_SCOPE".to_string()], &[])
+        .unwrap();
+    let key_id = vault.authenticate_api_key(&[6u8; 32]).unwrap().unwrap();
+    let prompter = FakePrompter::new(None);
+    let names = vec!["IN_SCOPE".to_string(), "OUT_OF_SCOPE".to_string()];
+    let argv = vec!["true".to_string()];
+    let mut sink = CaptureSink::default();
+    let result = execute(
+        RunRequest {
+            vault: &vault,
+            cipher: &cipher,
+            prompter: &prompter,
+            project: dir.path(),
+            argv: &argv,
+            secret_names: &names,
+            stdin: Stdio::null(),
+            key_id: Some(key_id),
+        },
+        &mut sink,
+    );
+    match result {
+        Err(RunError::Usage(message)) => {
+            assert_eq!(message, "unknown secret: OUT_OF_SCOPE");
+        }
+        other => panic!("unexpected result: {other:?}"),
+    }
+}
+
+#[test]
 fn scoped_key_allows_only_its_scopes_and_propagates_to_child_env() {
     let (vault, cipher, dir) = setup(Approval::Auto);
     vault

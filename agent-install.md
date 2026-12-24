@@ -42,21 +42,19 @@ Install clavely (a local secret broker CLI for coding agents) in the harness you
 2. Add or replace only the server named `clavely`; preserve every other server and setting. The server is a local stdio server:
    - command: the resolved `clavely` path from step 1 (or `clavely` if the harness inherits PATH)
    - arguments: `["mcp"]`
-   - set `CLAVELY_API_KEY` in the server's `env` to the scoped key the user supplies; never generate or print one
-3. For a generic MCP JSON config (adapt to the harness's actual format if it differs), the entry is:
+   - leave `env.CLAVELY_API_KEY` for the user to fill in with their scoped key: either add the server without that env entry until the user supplies a key, or add an empty/placeholder value and tell the user to replace it. Never generate, invent, print, or write a placeholder key string as if it were a real token
+3. For a generic MCP JSON config (adapt to the harness's actual format if it differs), the entry without the key env is:
    ```json
    {
      "mcpServers": {
        "clavely": {
         "command": "/absolute/path/to/clavely",
-        "args": ["mcp"],
-        "env": {
-          "CLAVELY_API_KEY": "<user-supplied scoped key, e.g. clv_...>"
-        }
+        "args": ["mcp"]
        }
      }
    }
    ```
+   The user later adds `"env": { "CLAVELY_API_KEY": "clv_..." }` to this server entry; do not write a placeholder key value verbatim.
    Follow the harness's actual schema; it may not use `mcpServers` at the top level (OpenCode, for example, uses an `mcp` object with `type: "local"` and `command` as an array). If the harness exposes a non-interactive CLI for MCP registration, prefer that CLI and use the same command and args.
 4. Validate the resulting configuration file (for JSON, parse it with a JSON parser). Do not leave a partially written or invalid config.
 
