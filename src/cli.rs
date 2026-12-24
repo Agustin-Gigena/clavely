@@ -106,6 +106,43 @@ enum Commands {
         #[command(subcommand)]
         command: OwnerCommands,
     },
+    /// Manage scoped API keys
+    Key {
+        #[command(subcommand)]
+        command: KeyCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum KeyCommands {
+    Create {
+        name: String,
+        #[arg(long = "secret")]
+        secrets: Vec<String>,
+        #[arg(long = "folder")]
+        folders: Vec<String>,
+    },
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    Grant {
+        name: String,
+        #[arg(long = "secret")]
+        secrets: Vec<String>,
+        #[arg(long = "folder")]
+        folders: Vec<String>,
+    },
+    Revoke {
+        name: String,
+        #[arg(long = "secret")]
+        secrets: Vec<String>,
+        #[arg(long = "folder")]
+        folders: Vec<String>,
+    },
+    Delete {
+        name: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -173,6 +210,25 @@ pub fn run<I: IntoIterator<Item = String>>(args: I) -> Result<i32, CliError> {
         Commands::Mcp => cmd_mcp(),
         Commands::Owner { command } => match command {
             OwnerCommands::Passwd => cmd_owner_passwd(),
+        },
+        Commands::Key { command } => match command {
+            KeyCommands::Create {
+                name,
+                secrets,
+                folders,
+            } => cmd_key_create(&name, &secrets, &folders),
+            KeyCommands::List { json } => cmd_key_list(json),
+            KeyCommands::Grant {
+                name,
+                secrets,
+                folders,
+            } => cmd_key_grant(&name, &secrets, &folders),
+            KeyCommands::Revoke {
+                name,
+                secrets,
+                folders,
+            } => cmd_key_revoke(&name, &secrets, &folders),
+            KeyCommands::Delete { name } => cmd_key_delete(&name),
         },
     }
 }
@@ -512,6 +568,85 @@ fn cmd_run(with: &[String], command: &[String]) -> Result<i32, CliError> {
 
 fn require_owner(app: &App) -> Result<(), CliError> {
     access::owner_auth(&app.vault).map_err(map_access_error)
+}
+
+fn cmd_key_create(name: &str, secrets: &[String], folders: &[String]) -> Result<i32, CliError> {
+    let app = open_app()?;
+    require_owner(&app)?;
+    let (token, hash) = access::generate_api_key();
+    app.vault
+        .key_create(name, &hash, secrets, folders)
+        .map_err(map_vault_error)?;
+    println!("{token}");
+    eprintln!("clavely: save this API key now; it will not be shown again");
+    Ok(0)
+}
+
+fn cmd_key_list(json: bool) -> Result<i32, CliError> {
+    let app = open_app()?;
+    require_owner(&app)?;
+    let keys = app.vault.key_list().map_err(map_vault_error)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&keys).map_err(|e| CliError::new(2, e.to_string()))?
+        );
+    } else {
+        for key in keys {
+            let secrets = if key.secrets.is_empty() {
+                "-".to_string()
+            } else {
+                key.secrets.join(",")
+            };
+            let folders = if key.folders.is_empty() {
+                "-".to_string()
+            } else {
+                key.folders
+                    .iter()
+                    .map(|folder| {
+                        if folder.is_empty() {
+                            "/".to_string()
+                        } else {
+                            folder.clone()
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
+            println!("{}\tsecrets={}\tfolders={}", key.name, secrets, folders);
+        }
+    }
+    Ok(0)
+}
+
+fn cmd_key_grant(name: &str, secrets: &[String], folders: &[String]) -> Result<i32, CliError> {
+    let app = open_app()?;
+    require_owner(&app)?;
+    app.vault
+        .key_grant(name, secrets, folders)
+        .map_err(map_vault_error)?;
+    println!("updated {name}");
+    Ok(0)
+}
+
+fn cmd_key_revoke(name: &str, secrets: &[String], folders: &[String]) -> Result<i32, CliError> {
+    let app = open_app()?;
+    require_owner(&app)?;
+    app.vault
+        .key_revoke(name, secrets, folders)
+        .map_err(map_vault_error)?;
+    println!("updated {name}");
+    Ok(0)
+}
+
+fn cmd_key_delete(name: &str) -> Result<i32, CliError> {
+    let app = open_app()?;
+    require_owner(&app)?;
+    if !app.vault.key_delete(name).map_err(map_vault_error)? {
+        return Err(CliError::new(2, format!("no such key: {name}")));
+    }
+    println!("deleted {name}");
+    Ok(0)
 }
 
 fn cmd_owner_passwd() -> Result<i32, CliError> {

@@ -1,6 +1,6 @@
 #![cfg(all(feature = "test-keyring", unix))]
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -463,4 +463,121 @@ fn folders_can_be_set_moved_listed_and_filtered() {
     );
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).contains("folder path is invalid"));
+}
+
+#[test]
+fn api_key_lifecycle_and_scope_outputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    assert!(run_cli(
+        home,
+        &["init", "--storage", "local", "--default-approval", "auto"],
+        None
+    )
+    .status
+    .success());
+    assert!(run_cli(home, &["set", "API_KEY"], Some(b"secret-one"))
+        .status
+        .success());
+    assert!(run_cli(home, &["set", "OTHER_KEY"], Some(b"secret-two"))
+        .status
+        .success());
+
+    let out = run_cli_env(
+        home,
+        &[
+            "key", "create", "bot", "--secret", "API_KEY", "--folder", "work",
+        ],
+        None,
+        &[],
+    );
+    assert!(out.status.success(), "key create failed: {}", stderr(&out));
+    let token = String::from_utf8(out.stdout.clone())
+        .unwrap()
+        .trim()
+        .to_string();
+    assert!(token.starts_with("clv_"));
+    assert_eq!(token.len(), 68);
+    assert!(stderr(&out).contains("not be shown again"));
+
+    let list = run_cli(home, &["key", "list", "--json"], None);
+    assert!(list.status.success());
+    let keys: Value = serde_json::from_slice(&list.stdout).unwrap();
+    assert_eq!(keys[0]["name"], "bot");
+    assert_eq!(keys[0]["secrets"], json!(["API_KEY"]));
+    assert_eq!(keys[0]["folders"], json!(["work"]));
+    assert!(!String::from_utf8(list.stdout).unwrap().contains(&token));
+
+    let scoped = run_cli_env(
+        home,
+        &["list", "--json"],
+        None,
+        &[("CLAVELY_API_KEY", token.as_str())],
+    );
+    assert!(
+        scoped.status.success(),
+        "scoped list failed: {}",
+        stderr(&scoped)
+    );
+    let scoped_list: Value = serde_json::from_slice(&scoped.stdout).unwrap();
+    assert_eq!(scoped_list.as_array().unwrap().len(), 1);
+    assert_eq!(scoped_list[0]["name"], "API_KEY");
+
+    let out = run_cli_env(
+        home,
+        &["key", "grant", "bot", "--secret", "OTHER_KEY"],
+        None,
+        &[],
+    );
+    assert!(out.status.success());
+    let out = run_cli_env(
+        home,
+        &["key", "revoke", "bot", "--folder", "work"],
+        None,
+        &[],
+    );
+    assert!(out.status.success());
+    let out = run_cli_env(home, &["key", "delete", "bot"], None, &[]);
+    assert!(out.status.success());
+    let out = run_cli_env(
+        home,
+        &["list", "--json"],
+        None,
+        &[("CLAVELY_API_KEY", token.as_str())],
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("invalid API key"));
+}
+
+#[test]
+fn api_key_creation_requires_owner_and_valid_scopes() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    assert!(run_cli(
+        home,
+        &["init", "--storage", "local", "--default-approval", "auto"],
+        None
+    )
+    .status
+    .success());
+
+    let out = run_cli(home, &["key", "create", "bot"], None);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("at least one --secret or --folder is required"));
+
+    let out = run_cli(home, &["key", "create", "bot", "--secret", "MISSING"], None);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("unknown secret"));
+
+    let out = run_cli_env(
+        home,
+        &["key", "list"],
+        None,
+        &[(
+            "CLAVELY_API_KEY",
+            "clv_0000000000000000000000000000000000000000000000000000000000000000",
+        )],
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("requires owner access"));
 }
