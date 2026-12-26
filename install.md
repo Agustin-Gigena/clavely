@@ -90,8 +90,12 @@ Feature options:
 | `installAgentSkill` | `false` | Write `.agents/skills/clavely/SKILL.md` and project symlinks for supported harnesses. |
 | `installMCPServer` | `false` | Configure project-level MCP files for the selected harnesses. |
 | `mcpHarnesses` | `""` | Comma-separated harnesses (`agents`, `claude`, `codex`, `opencode`, `gemini`, `copilot`, `cursor`, `qwen`, `pi`, `oh-my-pi`, or `all`). Empty writes only `.agents/mcp.json` when `installMCPServer` is enabled. |
+| `importLocalConfig` | `false` | Copy a mounted local `vault.db` into the container's `CLAVELY_HOME` (the host config directory must be mounted first). |
+| `localConfigPath` | `""` | Container path to the mounted config directory or `vault.db`; empty auto-detects common mount locations such as `/mnt/clavely` and `/mnt/host-home/.config/clavely`. |
 
 Project files are written by the feature's `postCreateCommand` in the workspace, never in `$HOME`. If `installMCPServer` is enabled, the generated MCP entry does not contain `CLAVELY_API_KEY`. After the container starts, create or unlock the vault and add the scoped key to the MCP entry's `env` (or your harness's environment) yourself. Never commit a real key to the repository.
+
+To import a host vault instead of binding it at its default path, mount the host config directory (for example at `/mnt/clavely`) and enable `importLocalConfig`. The feature copies `vault.db` once to the container's `CLAVELY_HOME` and does not overwrite an existing container vault. It does not import the OS keyring master key; see the caveat below.
 
 ### Share and persist secrets with a mount
 
@@ -126,6 +130,6 @@ Adjust the target to the `HOME` of your `remoteUser` (for example `/home/node/.c
 ]
 ```
 
-Mounting this path persists and shares `vault.db`, but **the vault directory does not contain the master key**. clavely stores the master key in the OS keyring (`clavely` / `master-key`), so a container with a different keyring cannot decrypt local-encrypted secrets from a mounted vault. For local-encrypted secrets, ensure the same master key is available in the container's keyring; containers without a usable Secret Service (or equivalent keyring) cannot use those secrets. Keep backups of the vault file and the keyring entry together, and never commit or share the master key or `vault.db` as repository files.
+Mounting this path persists and shares `vault.db` (whether bound in place or copied with `importLocalConfig`), but **the vault directory does not contain the master key**. clavely stores the master key in the OS keyring (`clavely` / `master-key`), so a container with a different keyring cannot decrypt local-encrypted secrets from a mounted vault. For local-encrypted secrets, ensure the same master key is available in the container's keyring; containers without a usable Secret Service (or equivalent keyring) cannot use those secrets. Keep backups of the vault file and the keyring entry together, and never commit or share the master key or `vault.db` as repository files.
 
 If you mount an existing host vault, do not run `clavely init` inside the container; use the existing vault (and its master key) instead. For Bitwarden-backed secrets, `BW_SESSION` must also be available in the container environment.
