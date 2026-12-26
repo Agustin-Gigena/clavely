@@ -32,7 +32,7 @@ See the [User Guide](docs/USER_GUIDE.md) for a step-by-step walkthrough covering
 
 ## Install
 
-Requires Node.js 18+ for the npm shim. The CLI itself is a single Rust binary; the npm package bundles builds for linux-x64, linux-arm64, darwin-x64, darwin-arm64, and win32-x64.
+Requires Node.js 18+ for the npm shim. The CLI itself is a single Rust binary; the npm package bundles builds for linux-x64, linux-arm64, darwin-x64, darwin-arm64, and win32-x64. See [install.md](install.md) for local and Dev Container installation, including how to mount the vault path for shared or persistent secrets.
 
 ```sh
 npm install -g clavely
