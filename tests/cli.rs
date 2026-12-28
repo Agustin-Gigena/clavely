@@ -841,3 +841,45 @@ fn key_rotate_replaces_token_and_rebuilds_capability_wraps() {
     assert!(out.status.success(), "run failed: {}", stderr(&out));
     assert_eq!(String::from_utf8(out.stdout).unwrap(), "[redacted:API_KEY]");
 }
+
+#[test]
+fn update_installs_latest_clavely_from_npm() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let bin_dir = dir.path().join("bin");
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    let log = dir.path().join("npm.args");
+    let npm = bin_dir.join("npm");
+    std::fs::write(
+        &npm,
+        format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n", log.display()),
+    )
+    .unwrap();
+    let mut perms = std::fs::metadata(&npm).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&npm, perms).unwrap();
+    for attempt in 0..20 {
+        match Command::new(&npm).arg("probe").output() {
+            Ok(_) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 19 => {
+                std::thread::sleep(std::time::Duration::from_millis(10 * (attempt + 1)));
+            }
+            Err(e) => panic!("fake npm script cannot be executed: {e}"),
+        }
+    }
+    let _ = std::fs::remove_file(&log);
+
+    let original_path = std::env::var("PATH").unwrap_or_default();
+    let output = Command::new(bin())
+        .arg("update")
+        .env("PATH", format!("{}:{original_path}", bin_dir.display()))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "install\n-g\nclavely@latest\n"
+    );
+}

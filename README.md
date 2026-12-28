@@ -155,6 +155,7 @@ There is no tool to read a value. Approval prompts go to `/dev/tty`; if no termi
 | `clavely key rotate NAME` | Replace the token/keypair for an existing key, rebuild its wraps for current grants, and print the new `clv_...` token once. Use this for v2 keys after upgrade and for rotation. |
 | `clavely mcp` | Run the MCP server over stdio. Requires `CLAVELY_API_KEY` or owner auth. |
 | `clavely skill` | Print the agent skill (`SKILL.md`). |
+| `clavely update` | Update the CLI to the latest npm release (`npm install -g clavely@latest`). |
 
 Exit codes: `0` success (or the child's exit code for `run`), `2` usage/config/auth/scope/I/O error, `3` denied by the user or no approval terminal available, `4` secret resolution failure (Bitwarden), `5` keyring/cipher/vault failure.
 

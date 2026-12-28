@@ -100,6 +100,8 @@ enum Commands {
     },
     /// Print the agent skill (SKILL.md) to stdout
     Skill,
+    /// Update the clavely CLI from npm
+    Update,
     /// Run the MCP server over stdio
     Mcp,
     /// Manage the owner password
@@ -211,6 +213,7 @@ pub fn run<I: IntoIterator<Item = String>>(args: I) -> Result<i32, CliError> {
         Commands::Rm { name } => cmd_rm(&name),
         Commands::Run { with, command } => cmd_run(&with, &command),
         Commands::Skill => cmd_skill(),
+        Commands::Update => cmd_update(),
         Commands::Mcp => cmd_mcp(),
         Commands::Owner { command } => match command {
             OwnerCommands::Passwd => cmd_owner_passwd(),
@@ -235,6 +238,23 @@ pub fn run<I: IntoIterator<Item = String>>(args: I) -> Result<i32, CliError> {
             KeyCommands::Delete { name } => cmd_key_delete(&name),
             KeyCommands::Rotate { name } => cmd_key_rotate(&name),
         },
+    }
+}
+
+fn cmd_update() -> Result<i32, CliError> {
+    let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    let status = std::process::Command::new(npm)
+        .args(["install", "-g", "clavely@latest"])
+        .status()
+        .map_err(|e| CliError::new(1, format!("failed to run `{npm}`: {e}")))?;
+    if status.success() {
+        println!("clavely updated via npm");
+        Ok(0)
+    } else {
+        Err(CliError::new(
+            status.code().unwrap_or(1),
+            "npm install -g clavely@latest failed",
+        ))
     }
 }
 
