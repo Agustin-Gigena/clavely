@@ -587,8 +587,38 @@ fn api_key_creation_requires_owner_and_valid_scopes() {
             "clv_0000000000000000000000000000000000000000000000000000000000000000",
         )],
     );
+    assert!(out.status.success(), "{}", stderr(&out));
+
+    let out = run_cli_env(
+        home,
+        &["key", "list"],
+        None,
+        &[
+            (
+                "CLAVELY_API_KEY",
+                "clv_0000000000000000000000000000000000000000000000000000000000000000",
+            ),
+            ("CLAVELY_TEST_OWNER_PASSWORD", "wrong-owner-password"),
+        ],
+    );
     assert_eq!(out.status.code(), Some(2));
-    assert!(stderr(&out).contains("requires owner access"));
+    assert!(stderr(&out).contains("owner authentication failed"));
+}
+
+#[test]
+fn init_succeeds_with_api_key_env_set() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let out = run_cli_env(
+        home,
+        &["init", "--storage", "local", "--default-approval", "auto"],
+        None,
+        &[(
+            "CLAVELY_API_KEY",
+            "clv_0000000000000000000000000000000000000000000000000000000000000000",
+        )],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
 }
 
 #[test]

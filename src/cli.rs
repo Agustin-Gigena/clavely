@@ -377,7 +377,6 @@ fn cmd_init(
     storage: Option<StorageArg>,
     default_approval: Option<ApprovalArg>,
 ) -> Result<i32, CliError> {
-    access::reject_api_key_env().map_err(map_access_error)?;
     let interactive = std::io::stdin().is_terminal();
     let missing_msg = "non-interactive init requires --storage local|bitwarden|both and --default-approval ask|auto";
     let storage = match storage {

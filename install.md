@@ -45,7 +45,7 @@ clavely list --json
 clavely run --with OPENAI_API_KEY -- sh -c 'curl -sS https://api.openai.com/v1/models -H "Authorization: Bearer $OPENAI_API_KEY"'
 ```
 
-The API key is printed once when created; the vault stores its SHA-256 hash for lookup, its X25519 public key, and only the per-secret data keys wrapped to that public key. The `clv_...` token itself is the capability private key, so keep it secret. Owner commands (`set`, `move`, `folders`, `approval`, `rm`, `owner passwd`, and `key ...`) prompt for the owner password on `/dev/tty` and refuse to run while `CLAVELY_API_KEY` is set. For local terminal commands, unset the variable when you need owner access. Use `clavely key rotate NAME` to replace a key token and rebuild its wraps; legacy keys from schema v2 must be rotated once after upgrading.
+The API key is printed once when created; the vault stores its SHA-256 hash for lookup, its X25519 public key, and only the per-secret data keys wrapped to that public key. The `clv_...` token itself is the capability private key, so keep it secret. Owner commands (`set`, `move`, `folders`, `approval`, `rm`, `owner passwd`, and `key ...`) prompt for the owner password on `/dev/tty` even when `CLAVELY_API_KEY` is set; the API key never grants owner access. Use `clavely key rotate NAME` to replace a key token and rebuild its wraps; legacy keys from schema v2 must be rotated once after upgrading.
 
 Optional agent integration:
 

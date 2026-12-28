@@ -23,8 +23,6 @@ pub enum AccessError {
     OwnerAuthFailed,
     #[error("invalid API key")]
     InvalidApiKey,
-    #[error("this command requires owner access (unset CLAVELY_API_KEY)")]
-    OwnerRequired,
     #[error("invalid key name")]
     InvalidKeyName,
     #[error("folder path is invalid")]
@@ -205,21 +203,11 @@ fn verify_owner(vault: &Vault) -> Result<(), AccessError> {
     Ok(())
 }
 
-pub fn reject_api_key_env() -> Result<(), AccessError> {
-    if std::env::var_os(API_KEY_ENV).is_some() {
-        Err(AccessError::OwnerRequired)
-    } else {
-        Ok(())
-    }
-}
-
 pub fn owner_auth(vault: &Vault) -> Result<(), AccessError> {
-    reject_api_key_env()?;
     verify_owner(vault)
 }
 
 pub fn change_owner_password(vault: &Vault) -> Result<(), AccessError> {
-    reject_api_key_env()?;
     if vault.owner_password_hash()?.is_some() {
         verify_owner(vault)?;
     }

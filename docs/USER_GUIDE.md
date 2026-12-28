@@ -179,7 +179,7 @@ clavely key delete agent-cursor
 
 Authentication rules:
 
-- Owner commands require the owner password on `/dev/tty` and fail if `CLAVELY_API_KEY` is set. Do not export an agent key in an interactive owner shell.
+- Owner commands require the owner password on `/dev/tty`; if `CLAVELY_API_KEY` is set, they ignore it and prompt for the owner password anyway.
 - `list`, `run`, and `mcp` accept either the owner password or a valid `CLAVELY_API_KEY`. With a key, only granted secrets are visible; ungranted names are omitted from `list` and rejected by `run`.
 - There is no unauthenticated mode: without a credential, `list`, `run`, and `mcp` fail (exit code `2` or MCP server startup error).
 - A key scope never changes approval policy: an `ask` secret still requires approval on `/dev/tty` (or an existing grant).
@@ -384,7 +384,7 @@ Practical limits in v0.2:
 
 - Owner operations require the OS keyring. API-key holders (`list`, `run`, `mcp`) can work in headless containers without a Secret Service using a schema-v3 `vault.db` with wraps for that key.
 - `ask` secrets cannot be used without a terminal unless a grant exists or the policy is `auto`.
-- Owner commands require an interactive terminal for the owner password; only read operations and `run`/`mcp` support `CLAVELY_API_KEY`.
+- Owner commands require an interactive terminal for the owner password (even if `CLAVELY_API_KEY` is set); only read operations and `run`/`mcp` use `CLAVELY_API_KEY` for authentication.
 - Legacy schema-v2 API keys cannot decrypt local secrets until rotated with `clavely key rotate NAME`.
 - Bitwarden resolution requires `BW_SESSION` and the `bw` CLI on every use.
 - MCP `run_command` buffers output until the command finishes.
@@ -434,7 +434,6 @@ Exit codes:
 | `clavely is not initialized` | Run `clavely init` first, or check `CLAVELY_HOME` if you relocated the vault. |
 | `owner authentication requires a terminal` | Owner commands need interactive input on `/dev/tty`. Run them in a terminal, or authenticate agents with `CLAVELY_API_KEY`. |
 | `owner authentication failed` | Wrong owner password. Retry interactively; use `clavely owner passwd` to change it. |
-| `this command requires owner access (unset CLAVELY_API_KEY)` | An owner command was run with `CLAVELY_API_KEY` set. Unset it in the interactive shell and retry. |
 | `invalid API key` | `CLAVELY_API_KEY` is malformed, unknown, or was deleted. Create a new key with `clavely key create` and update the environment. |
 | `unknown secret: NAME` with a key | The name is not granted to that key (or does not exist). Run `clavely list --json` with the same key and use a visible name. |
 | `master key missing from the key store` | The OS keyring entry (`clavely` / `master-key`) is missing or unavailable. Restore the keyring entry or re-initialize a new vault; owner commands cannot decrypt local values without it. Scoped API keys with schema-v3 wraps can still decrypt only their granted secrets. |

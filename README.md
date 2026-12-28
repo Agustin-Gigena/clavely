@@ -54,7 +54,7 @@ clavely run --with OPENAI_API_KEY -- sh -c 'curl -sS https://api.openai.com/v1/m
 
 `clavely init` asks for the owner password twice with hidden input on `/dev/tty`, and `clavely set NAME` prompts for the value with hidden input in a terminal instead of reading stdin. Values and passwords are never passed as command-line arguments or written to shell history.
 
-Owner commands (`set`, `move`, `folders`, `approval`, `rm`, `key`, `owner passwd`) require interactive owner authentication on `/dev/tty` and refuse to run while `CLAVELY_API_KEY` is set. `list`, `run`, and `mcp` accept either the owner password or a scoped API key; without either credential they fail.
+Owner commands (`set`, `move`, `folders`, `approval`, `rm`, `key`, `owner passwd`) require interactive owner authentication on `/dev/tty`; if `CLAVELY_API_KEY` is set they still prompt for the owner password. `list`, `run`, and `mcp` accept either the owner password or a scoped API key; without either credential they fail.
 
 ### Folders and scoped API keys
 
@@ -76,7 +76,7 @@ clavely run --with DEPLOY_TOKEN -- sh -c 'deploy-tool --token "$DEPLOY_TOKEN"'
 
 A folder grant covers secrets in that folder and all descendants, including secrets added later. Repeat `--folder` and `--secret` to accumulate grants. `clavely key list`, `key grant`, `key revoke`, `key rotate`, and `key delete` manage keys and scopes. Each grant also reconciles the wrapped per-secret keys stored beside the vault: creating, granting, revoking, moving a secret between folders, or rotating a key updates which data keys that key can decrypt. The CLI and MCP server strip `CLAVELY_API_KEY` from child processes, and `list --json` never returns values or tokens.
 
-If you set `CLAVELY_API_KEY` for an agent, do not keep it in your own interactive shell when using owner commands; unset it or use the MCP server's `env` configuration instead.
+If you set `CLAVELY_API_KEY` for an agent, prefer the MCP server's `env` configuration instead of exporting it in your interactive shell; owner commands still prompt for the owner password when the variable is set.
 
 ### Bitwarden
 
