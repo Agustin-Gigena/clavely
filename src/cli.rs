@@ -243,12 +243,34 @@ pub fn run<I: IntoIterator<Item = String>>(args: I) -> Result<i32, CliError> {
 
 fn cmd_update() -> Result<i32, CliError> {
     let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    let checked = std::process::Command::new(npm)
+        .args(["view", "clavely@latest", "version"])
+        .output()
+        .map_err(|e| CliError::new(1, format!("failed to run `{npm}`: {e}")))?;
+    if !checked.status.success() {
+        let detail = String::from_utf8_lossy(&checked.stderr).trim().to_string();
+        let message = if detail.is_empty() {
+            "failed to check latest clavely version on npm".to_string()
+        } else {
+            format!("failed to check latest clavely version on npm: {detail}")
+        };
+        return Err(CliError::new(checked.status.code().unwrap_or(1), message));
+    }
+    let latest = String::from_utf8_lossy(&checked.stdout).trim().to_string();
+    if latest.is_empty() {
+        return Err(CliError::new(1, "npm returned an empty clavely version"));
+    }
+    let current = env!("CARGO_PKG_VERSION");
+    if latest == current {
+        println!("clavely {current} is already up to date");
+        return Ok(0);
+    }
     let status = std::process::Command::new(npm)
         .args(["install", "-g", "clavely@latest"])
         .status()
         .map_err(|e| CliError::new(1, format!("failed to run `{npm}`: {e}")))?;
     if status.success() {
-        println!("clavely updated via npm");
+        println!("clavely updated to {latest}");
         Ok(0)
     } else {
         Err(CliError::new(

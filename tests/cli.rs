@@ -843,7 +843,7 @@ fn key_rotate_replaces_token_and_rebuilds_capability_wraps() {
 }
 
 #[test]
-fn update_installs_latest_clavely_from_npm() {
+fn update_checks_latest_and_installs_only_when_outdated() {
     use std::os::unix::fs::PermissionsExt;
 
     let dir = tempfile::tempdir().unwrap();
@@ -853,14 +853,17 @@ fn update_installs_latest_clavely_from_npm() {
     let npm = bin_dir.join("npm");
     std::fs::write(
         &npm,
-        format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n", log.display()),
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = \"view\" ]; then printf '%s\\n' \"$FAKE_NPM_VERSION\"; exit 0; fi\nprintf '%s\\n' \"$@\" > '{}'\n",
+            log.display()
+        ),
     )
     .unwrap();
     let mut perms = std::fs::metadata(&npm).unwrap().permissions();
     perms.set_mode(0o755);
     std::fs::set_permissions(&npm, perms).unwrap();
     for attempt in 0..20 {
-        match Command::new(&npm).arg("probe").output() {
+        match Command::new(&npm).arg("view").output() {
             Ok(_) => break,
             Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 19 => {
                 std::thread::sleep(std::time::Duration::from_millis(10 * (attempt + 1)));
@@ -871,13 +874,25 @@ fn update_installs_latest_clavely_from_npm() {
     let _ = std::fs::remove_file(&log);
 
     let original_path = std::env::var("PATH").unwrap_or_default();
-    let output = Command::new(bin())
-        .arg("update")
-        .env("PATH", format!("{}:{original_path}", bin_dir.display()))
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", stderr(&output));
+    let path = format!("{}:{original_path}", bin_dir.display());
+    let run = |version: &str| {
+        Command::new(bin())
+            .arg("update")
+            .env("PATH", &path)
+            .env("FAKE_NPM_VERSION", version)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+
+    let current = run(env!("CARGO_PKG_VERSION"));
+    assert!(current.status.success(), "{}", stderr(&current));
+    assert!(String::from_utf8_lossy(&current.stdout).contains("already up to date"));
+    assert!(!log.exists(), "up-to-date update must not run npm install");
+
+    let outdated = run("9.9.9");
+    assert!(outdated.status.success(), "{}", stderr(&outdated));
+    assert!(String::from_utf8_lossy(&outdated.stdout).contains("9.9.9"));
     assert_eq!(
         std::fs::read_to_string(&log).unwrap(),
         "install\n-g\nclavely@latest\n"

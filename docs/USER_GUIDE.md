@@ -413,7 +413,7 @@ Back up the vault file and the master keyring entry together. Without the keyrin
 | `clavely key delete NAME` | Delete an API key and its wrapped secret keys. |
 | `clavely key rotate NAME` | Replace the token/keypair for an existing key, rebuild wraps for current grants, and print the new `clv_...` token once. |
 | `clavely skill` | Print the agent skill (`SKILL.md`) to stdout. |
-| `clavely update` | Update the CLI to the latest npm release (`npm install -g clavely@latest`). |
+| `clavely update` | Check npm for the latest release and run `npm install -g clavely@latest` only if a different version is available. |
 | `clavely mcp` | Run the MCP server over stdio. Requires `CLAVELY_API_KEY` or owner auth. |
 
 Exit codes:
