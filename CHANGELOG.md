@@ -1,0 +1,27 @@
+# Changelog
+
+All notable changes to clavely are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/). While on 0.x, MINOR increments cover features and breaking changes.
+
+## [0.5.0] - 2026-12-28
+
+### Security
+
+- Child processes no longer inherit `BW_SESSION`; `clavely update` also strips `BW_SESSION` and `CLAVELY_API_KEY` from its npm commands and passes `--ignore-scripts` to npm install.
+- MCP `run_command` revalidates the API key token hash on every call, so a rotated-out key cannot continue using an already-running server.
+- Vault schema v4 adds an HMAC-SHA256 metadata MAC keyed from the master key via HKDF-SHA256. It authenticates authorization metadata (policies, grants, API key rows, wraps) and secret metadata (`description`, `source`, `value_enc`, `bw_ref`, `folder`); owner open verifies it fail-closed and metadata writes reseal it in the same transaction.
+- Bitwarden-backed secrets require owner authentication; scoped API-key mode refuses `bw:` references instead of resolving them with ambient `BW_SESSION`.
+- Approval grants fingerprint the exact argv vector with length-prefixed encoding and shell-quoted display, removing argument-boundary collisions.
+- Release publish job requires the tag commit to be an ancestor of `origin/main`; all third-party Actions are pinned to full commit SHAs; npm is pinned to `11.21.3` with scripts disabled.
+- Upgraded `rusqlite`/`libsqlite3-sys` to `0.44.0`/`0.41.0` (fixes bundled SQLite advisory `RUSTSEC-2026-0459`) and `keyring`/`zbus` to `4.2.0`/`5.19.1` (fixes `RUSTSEC-2026-0724`).
+
+### Changed
+
+- On first owner open, existing vaults migrate to schema v4; headless API-key access requires the schema v4 vault.
+- Old remembered approval grants do not match the new unambiguous command fingerprint and require approval again.
+- `clavely update` writes no npm lifecycle scripts during the global install.
+
+### Migration notes
+
+- Run any owner command once with the master key/keyring available to migrate a v3 vault to v4.
+- Bitwarden commands with a `bw:` secret must run in owner mode (terminal + master key), not with `CLAVELY_API_KEY`.
+- Create a new API key grant only after the owner migration if you use headless API keys.

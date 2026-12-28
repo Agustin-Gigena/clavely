@@ -261,7 +261,7 @@ npm trust list clavely
 
 ### Versioning
 
-clavely uses [Semantic Versioning 2.0.0](https://semver.org/): `MAJOR.MINOR.PATCH`.
+clavely uses [Semantic Versioning 2.0.0](https://semver.org/): `MAJOR.MINOR.PATCH`. See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 - While on `0.x`, `MINOR` increments for features and breaking changes, and `PATCH` increments for backward-compatible fixes. From `1.0.0`, standard SemVer rules apply: `MAJOR` for incompatible changes, `MINOR` for backward-compatible features, and `PATCH` for backward-compatible fixes.
 - Git tags use `vMAJOR.MINOR.PATCH`; package versions (`Cargo.toml`, `Cargo.lock`, `npm/clavely/package.json`, and npm) omit the `v`. `Cargo.toml` is the source of truth and the release workflow verifies that the tag matches it; `clavely --version` reports that version.
