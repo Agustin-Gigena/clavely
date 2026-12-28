@@ -359,6 +359,82 @@ fn scoped_key_checks_scope_before_resolving_values() {
 }
 
 #[test]
+fn child_env_does_not_inherit_bw_session() {
+    let (vault, cipher, dir) = setup(Approval::Auto);
+    let previous = std::env::var_os("BW_SESSION");
+    std::env::set_var("BW_SESSION", "test-bitwarden-session");
+    let prompter = FakePrompter::new(None);
+    let (result, sink) = run(
+        &vault,
+        &cipher,
+        dir.path(),
+        &prompter,
+        &["sh", "-c", "printf '%s' \"${BW_SESSION:-missing}\""],
+        &["API_KEY"],
+    );
+    match previous {
+        Some(value) => std::env::set_var("BW_SESSION", value),
+        None => std::env::remove_var("BW_SESSION"),
+    }
+    assert_eq!(result.unwrap(), 0);
+    assert_eq!(String::from_utf8(sink.stdout).unwrap(), "missing");
+}
+
+#[test]
+fn api_key_mode_refuses_bitwarden_secret() {
+    let vault = Vault::open_in_memory().unwrap();
+    vault
+        .upsert(&NewSecret {
+            name: "BW_KEY".into(),
+            description: "bitwarden".into(),
+            approval: Approval::Auto,
+            value: SecretValue::Bitwarden("bw:item".into()),
+        })
+        .unwrap();
+    let generated = generate_api_key();
+    vault
+        .key_create(
+            "bot",
+            &generated.hash,
+            &generated.public_key,
+            &["BW_KEY".to_string()],
+            &[],
+        )
+        .unwrap();
+    let key_id = vault
+        .authenticate_api_key(&generated.hash)
+        .unwrap()
+        .unwrap();
+    let key = KeyMaterial::Api {
+        key_id,
+        seed: &generated.seed,
+    };
+    let prompter = FakePrompter::new(None);
+    let argv = vec!["true".to_string()];
+    let names = vec!["BW_KEY".to_string()];
+    let mut sink = CaptureSink::default();
+    let result = execute(
+        RunRequest {
+            vault: &vault,
+            key: &key,
+            prompter: &prompter,
+            project: Path::new("/p"),
+            argv: &argv,
+            secret_names: &names,
+            stdin: Stdio::null(),
+            key_id: Some(key_id),
+        },
+        &mut sink,
+    );
+    match result {
+        Err(RunError::Vault(message)) => {
+            assert!(message.contains("Bitwarden secrets require owner authentication"));
+        }
+        other => panic!("unexpected result: {other:?}"),
+    }
+}
+
+#[test]
 fn scoped_key_allows_only_its_scopes_and_propagates_to_child_env() {
     let (vault, cipher, dir) = setup(Approval::Auto);
     add_local_secret(

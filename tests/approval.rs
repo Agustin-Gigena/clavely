@@ -34,6 +34,10 @@ impl Prompter for FakePrompter {
     }
 }
 
+fn args(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| (*value).to_string()).collect()
+}
+
 fn entry(name: &str, description: &str, approval: Approval) -> SecretApproval {
     SecretApproval {
         name: name.to_string(),
@@ -62,10 +66,12 @@ fn project_root_falls_back_to_start_when_no_git() {
 
 #[test]
 fn fingerprints_are_stable_and_scoped() {
-    let a = command_fingerprint(Path::new("/proj-a"), "curl https://x");
-    let b = command_fingerprint(Path::new("/proj-a"), "curl https://x");
-    let c = command_fingerprint(Path::new("/proj-b"), "curl https://x");
-    let d = command_fingerprint(Path::new("/proj-a"), "curl https://y");
+    let curl_x = args(&["curl", "https://x"]);
+    let curl_y = args(&["curl", "https://y"]);
+    let a = command_fingerprint(Path::new("/proj-a"), &curl_x);
+    let b = command_fingerprint(Path::new("/proj-a"), &curl_x);
+    let c = command_fingerprint(Path::new("/proj-b"), &curl_x);
+    let d = command_fingerprint(Path::new("/proj-a"), &curl_y);
     assert_eq!(a, b);
     assert_ne!(a, c);
     assert_ne!(a, d);
@@ -73,11 +79,30 @@ fn fingerprints_are_stable_and_scoped() {
 }
 
 #[test]
+fn fingerprints_preserve_argument_boundaries() {
+    let joined = args(&["deploy prod"]);
+    let separate = args(&["deploy", "prod"]);
+    assert_ne!(
+        command_fingerprint(Path::new("/proj"), &joined),
+        command_fingerprint(Path::new("/proj"), &separate)
+    );
+    let display = command_display(&separate);
+    assert_ne!(display, command_display(&joined));
+}
+
+#[test]
 fn auto_secret_never_prompts() {
     let vault = clavely::vault::Vault::open_in_memory().unwrap();
     let prompter = FakePrompter::new(None);
     let secrets = [entry("AUTO_KEY", "auto", Approval::Auto)];
-    assert!(check_and_prompt(&vault, &prompter, Path::new("/p"), "cmd", &secrets).is_ok());
+    assert!(check_and_prompt(
+        &vault,
+        &prompter,
+        Path::new("/p"),
+        &args(&["cmd"]),
+        &secrets
+    )
+    .is_ok());
     assert_eq!(prompter.calls(), 0);
 }
 
@@ -86,8 +111,9 @@ fn ask_without_terminal_is_denied() {
     let vault = clavely::vault::Vault::open_in_memory().unwrap();
     let prompter = FakePrompter::new(None);
     let secrets = [entry("API_KEY", "demo", Approval::Ask)];
+    let command = args(&["curl", "x"]);
     assert!(matches!(
-        check_and_prompt(&vault, &prompter, Path::new("/p"), "curl x", &secrets),
+        check_and_prompt(&vault, &prompter, Path::new("/p"), &command, &secrets),
         Err(ApprovalError::Denied)
     ));
     assert_eq!(prompter.calls(), 1);
@@ -95,7 +121,7 @@ fn ask_without_terminal_is_denied() {
         .has_grant(
             "/p",
             "API_KEY",
-            &command_fingerprint(Path::new("/p"), "curl x")
+            &command_fingerprint(Path::new("/p"), &command)
         )
         .unwrap());
 }
@@ -104,8 +130,9 @@ fn ask_without_terminal_is_denied() {
 fn remember_stores_grant_and_skips_next_prompt_for_same_command() {
     let vault = clavely::vault::Vault::open_in_memory().unwrap();
     let secrets = [entry("API_KEY", "demo", Approval::Ask)];
+    let command = args(&["curl", "x"]);
     let first = FakePrompter::new(Some(Decision::Remember));
-    assert!(check_and_prompt(&vault, &first, Path::new("/p"), "curl x", &secrets).is_ok());
+    assert!(check_and_prompt(&vault, &first, Path::new("/p"), &command, &secrets).is_ok());
     assert_eq!(first.calls(), 1);
     let prompt = first.prompts.borrow()[0].clone();
     assert!(prompt.contains("API_KEY"));
@@ -113,13 +140,19 @@ fn remember_stores_grant_and_skips_next_prompt_for_same_command() {
     assert!(prompt.contains("curl x"));
 
     let second = FakePrompter::new(None);
-    assert!(check_and_prompt(&vault, &second, Path::new("/p"), "curl x", &secrets).is_ok());
+    assert!(check_and_prompt(&vault, &second, Path::new("/p"), &command, &secrets).is_ok());
     assert_eq!(second.calls(), 0);
 
     // A different command is a different grant.
     let third = FakePrompter::new(None);
     assert!(matches!(
-        check_and_prompt(&vault, &third, Path::new("/p"), "curl y", &secrets),
+        check_and_prompt(
+            &vault,
+            &third,
+            Path::new("/p"),
+            &args(&["curl", "y"]),
+            &secrets
+        ),
         Err(ApprovalError::Denied)
     ));
     assert_eq!(third.calls(), 1);
@@ -129,9 +162,10 @@ fn remember_stores_grant_and_skips_next_prompt_for_same_command() {
 fn once_does_not_store_grant() {
     let vault = clavely::vault::Vault::open_in_memory().unwrap();
     let secrets = [entry("API_KEY", "", Approval::Ask)];
+    let command = args(&["cmd"]);
     let prompter = FakePrompter::new(Some(Decision::Once));
-    assert!(check_and_prompt(&vault, &prompter, Path::new("/p"), "cmd", &secrets).is_ok());
-    assert!(check_and_prompt(&vault, &prompter, Path::new("/p"), "cmd", &secrets).is_ok());
+    assert!(check_and_prompt(&vault, &prompter, Path::new("/p"), &command, &secrets).is_ok());
+    assert!(check_and_prompt(&vault, &prompter, Path::new("/p"), &command, &secrets).is_ok());
     assert_eq!(prompter.calls(), 2);
 }
 
@@ -139,16 +173,17 @@ fn once_does_not_store_grant() {
 fn deny_does_not_store_grant() {
     let vault = clavely::vault::Vault::open_in_memory().unwrap();
     let secrets = [entry("API_KEY", "", Approval::Ask)];
+    let command = args(&["cmd"]);
     let prompter = FakePrompter::new(Some(Decision::Deny));
     assert!(matches!(
-        check_and_prompt(&vault, &prompter, Path::new("/p"), "cmd", &secrets),
+        check_and_prompt(&vault, &prompter, Path::new("/p"), &command, &secrets),
         Err(ApprovalError::Denied)
     ));
     assert!(!vault
         .has_grant(
             "/p",
             "API_KEY",
-            &command_fingerprint(Path::new("/p"), "cmd")
+            &command_fingerprint(Path::new("/p"), &command)
         )
         .unwrap());
 }
@@ -161,7 +196,13 @@ fn prompt_lists_only_pending_secrets() {
         entry("ASK_KEY", "asks", Approval::Ask),
     ];
     let prompter = FakePrompter::new(Some(Decision::Deny));
-    let _ = check_and_prompt(&vault, &prompter, Path::new("/p"), "cmd", &secrets);
+    let _ = check_and_prompt(
+        &vault,
+        &prompter,
+        Path::new("/p"),
+        &args(&["cmd"]),
+        &secrets,
+    );
     let prompt = prompter.prompts.borrow()[0].clone();
     assert!(prompt.contains("ASK_KEY"));
     assert!(prompt.contains("asks"));
@@ -173,9 +214,9 @@ fn prompt_escapes_control_characters_from_agent_input() {
     let vault = clavely::vault::Vault::open_in_memory().unwrap();
     let secrets = [entry("API_KEY", "line1\nFAKE\x1b[31m", Approval::Ask)];
     let project = Path::new("/p\nq");
-    let command = "echo hi\ncmd\x1b[31m";
+    let command = args(&["echo", "hi\ncmd\x1b[31m"]);
     let prompter = FakePrompter::new(Some(Decision::Remember));
-    assert!(check_and_prompt(&vault, &prompter, project, command, &secrets).is_ok());
+    assert!(check_and_prompt(&vault, &prompter, project, &command, &secrets).is_ok());
     let prompt = prompter.prompts.borrow()[0].clone();
     assert!(!prompt.contains('\x1b'));
     assert!(!prompt.contains("line1\nFAKE"));
@@ -183,8 +224,8 @@ fn prompt_escapes_control_characters_from_agent_input() {
     assert!(!prompt.contains("echo hi\ncmd"));
     assert!(prompt.contains("line1\\nFAKE\\u{1b}[31m"));
     assert!(prompt.contains("project: /p\\nq\n"));
-    assert!(prompt.contains("command: echo hi\\ncmd\\u{1b}[31m\n"));
+    assert!(prompt.contains("command: echo 'hi\\ncmd\\u{1b}[31m'\n"));
     assert!(vault
-        .has_grant("/p\nq", "API_KEY", &command_fingerprint(project, command))
+        .has_grant("/p\nq", "API_KEY", &command_fingerprint(project, &command))
         .unwrap());
 }

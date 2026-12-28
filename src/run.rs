@@ -126,6 +126,13 @@ pub fn execute(req: RunRequest<'_>, sink: &mut dyn Sink) -> Result<i32, RunError
     }
     let mut pending: Vec<Pending> = Vec::with_capacity(records.len());
     for record in records {
+        if matches!(req.key, providers::KeyMaterial::Api { .. })
+            && matches!(record.value, crate::vault::SecretValue::Bitwarden(_))
+        {
+            return Err(RunError::Vault(
+                "Bitwarden secrets require owner authentication".into(),
+            ));
+        }
         let value =
             providers::resolve_secret(req.vault, req.key, &record).map_err(|e| match e {
                 ResolveError::Decrypt(_) => RunError::Vault("decryption failed".into()),
@@ -141,7 +148,6 @@ pub fn execute(req: RunRequest<'_>, sink: &mut dyn Sink) -> Result<i32, RunError
         });
     }
 
-    let command = approval::command_display(req.argv);
     let approvals: Vec<SecretApproval> = pending
         .iter()
         .map(|p| SecretApproval {
@@ -150,7 +156,7 @@ pub fn execute(req: RunRequest<'_>, sink: &mut dyn Sink) -> Result<i32, RunError
             approval: p.approval,
         })
         .collect();
-    match approval::check_and_prompt(req.vault, req.prompter, req.project, &command, &approvals) {
+    match approval::check_and_prompt(req.vault, req.prompter, req.project, req.argv, &approvals) {
         Ok(()) => {}
         Err(ApprovalError::Denied) => return Err(RunError::Denied),
         Err(ApprovalError::Vault(e)) => return Err(RunError::Vault(e.to_string())),
@@ -172,6 +178,7 @@ pub fn execute(req: RunRequest<'_>, sink: &mut dyn Sink) -> Result<i32, RunError
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     cmd.env_remove(access::API_KEY_ENV);
+    cmd.env_remove("BW_SESSION");
     for p in &pending {
         cmd.env(&p.name, p.value.as_str());
     }

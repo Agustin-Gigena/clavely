@@ -1,6 +1,7 @@
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use hkdf::Hkdf;
+use hmac::{Hmac, Mac};
 use rand::RngCore;
 use sha2::Sha256;
 use thiserror::Error;
@@ -17,6 +18,9 @@ const WRAP_AAD_PREFIX: &str = "clavely:wrap:v1:";
 const API_WRAP_VERSION: u8 = 0x01;
 const API_WRAP_EPHEMERAL_LEN: usize = 32;
 const API_WRAP_HKDF_SALT: &[u8] = b"clavely:api-wrap:v1";
+const METADATA_MAC_HKDF_SALT: &[u8] = b"clavely:metadata-mac:v1";
+const METADATA_MAC_INFO: &[u8] = b"vault-metadata";
+type HmacSha256 = Hmac<Sha256>;
 
 #[derive(Debug, Error)]
 pub enum CryptoError {
@@ -90,6 +94,23 @@ impl Cipher {
 
 pub fn owner_wrap_context(secret_name: &str) -> String {
     format!("owner:{secret_name}")
+}
+
+pub fn metadata_mac_key(master: &Cipher) -> Zeroizing<[u8; KEY_LEN]> {
+    let hkdf = Hkdf::<Sha256>::new(Some(METADATA_MAC_HKDF_SALT), master.key.as_ref());
+    let mut key = Zeroizing::new([0u8; KEY_LEN]);
+    hkdf.expand(METADATA_MAC_INFO, &mut *key)
+        .expect("32-byte HMAC key fits HKDF output");
+    key
+}
+
+pub fn mac_metadata(key: &[u8; KEY_LEN], data: &[u8]) -> [u8; KEY_LEN] {
+    let mut mac = <HmacSha256 as Mac>::new_from_slice(key).expect("HMAC accepts any key length");
+    mac.update(data);
+    let result = mac.finalize().into_bytes();
+    let mut out = [0u8; KEY_LEN];
+    out.copy_from_slice(&result);
+    out
 }
 
 pub fn api_wrap_context(key_id: i64, public_key: &[u8; KEY_LEN], secret_name: &str) -> String {

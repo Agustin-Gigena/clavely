@@ -114,11 +114,16 @@ fn run_command_impl(
             let key = KeyMaterial::Owner(&app.cipher);
             execute_command(&app.vault, &key, None, &prompter, &project, &argv, secrets)
         }
-        ServerAuth::Key { id, seed, .. } => {
+        ServerAuth::Key { id, seed, hash } => {
+            vault
+                .authenticate_api_key(hash)
+                .map_err(|e| format!("clavely: {e}"))?
+                .filter(|found| found == id)
+                .ok_or_else(|| "clavely: invalid API key".to_string())?;
             if vault
                 .schema_version()
                 .map_err(|e| format!("clavely: {e}"))?
-                < 3
+                < 4
             {
                 return Err("clavely: vault requires owner migration; run an owner command with the master key first".to_string());
             }
@@ -232,7 +237,7 @@ pub fn serve() -> Result<(), StartupError> {
         if vault
             .schema_version()
             .map_err(|e| StartupError::new(5, e.to_string()))?
-            < 3
+            < 4
         {
             return Err(StartupError::new(
                 5,

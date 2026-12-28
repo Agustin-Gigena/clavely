@@ -2,7 +2,7 @@ use clavely::app::{db_path, App, AppError};
 use clavely::crypto::{owner_wrap_context, Cipher};
 use clavely::keystore::{KeyStoreError, MasterKeyStore};
 use clavely::providers::{resolve_secret, KeyMaterial};
-use clavely::vault::{Approval, NewSecret, SecretValue};
+use clavely::vault::{Approval, NewSecret, SecretValue, VaultError};
 use std::sync::Mutex;
 
 struct FakeStore(Mutex<Option<[u8; 32]>>);
@@ -137,6 +137,8 @@ fn v2_local_secret_migrates_to_per_secret_dek_on_open() {
     drop(app);
     {
         let conn = rusqlite::Connection::open(db_path(&home)).unwrap();
+        conn.execute("DELETE FROM settings WHERE key = 'metadata_mac'", [])
+            .unwrap();
         conn.execute(
             "UPDATE settings SET value = '2' WHERE key = 'schema_version'",
             [],
@@ -145,11 +147,92 @@ fn v2_local_secret_migrates_to_per_secret_dek_on_open() {
     }
 
     let reopened = App::open(&home, &store).unwrap();
-    assert_eq!(reopened.vault.schema_version().unwrap(), 3);
+    assert_eq!(reopened.vault.schema_version().unwrap(), 4);
     let record = reopened.vault.get("OLD_KEY").unwrap().unwrap();
     let owner = KeyMaterial::Owner(&reopened.cipher);
     assert_eq!(
         &*resolve_secret(&reopened.vault, &owner, &record).unwrap(),
         "legacy-secret"
     );
+}
+
+#[test]
+fn tampered_policy_metadata_fails_owner_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let store = FakeStore(Mutex::new(None));
+    let app = App::init(&home, &store).unwrap();
+    app.vault
+        .upsert(&NewSecret {
+            name: "API_KEY".into(),
+            description: "demo".into(),
+            approval: Approval::Ask,
+            value: SecretValue::Bitwarden("bw:item".into()),
+        })
+        .unwrap();
+    drop(app);
+    {
+        let conn = rusqlite::Connection::open(db_path(&home)).unwrap();
+        conn.execute(
+            "UPDATE policies SET approval = 'auto' WHERE name = 'API_KEY'",
+            [],
+        )
+        .unwrap();
+    }
+    assert!(matches!(
+        App::open(&home, &store),
+        Err(AppError::Vault(VaultError::Corrupt))
+    ));
+}
+
+#[test]
+fn tampered_secret_reference_metadata_fails_owner_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let store = FakeStore(Mutex::new(None));
+    let app = App::init(&home, &store).unwrap();
+    app.vault
+        .upsert(&NewSecret {
+            name: "API_KEY".into(),
+            description: "demo".into(),
+            approval: Approval::Ask,
+            value: SecretValue::Bitwarden("bw:item".into()),
+        })
+        .unwrap();
+    drop(app);
+    {
+        let conn = rusqlite::Connection::open(db_path(&home)).unwrap();
+        conn.execute(
+            "UPDATE secrets SET bw_ref = 'bw:other' WHERE name = 'API_KEY'",
+            [],
+        )
+        .unwrap();
+    }
+    assert!(matches!(
+        App::open(&home, &store),
+        Err(AppError::Vault(VaultError::Corrupt))
+    ));
+}
+
+#[test]
+fn owner_metadata_changes_reseal_mac() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let store = FakeStore(Mutex::new(None));
+    let app = App::init(&home, &store).unwrap();
+    app.vault
+        .upsert(&NewSecret {
+            name: "API_KEY".into(),
+            description: "demo".into(),
+            approval: Approval::Ask,
+            value: SecretValue::Bitwarden("bw:item".into()),
+        })
+        .unwrap();
+    app.vault.set_approval("API_KEY", Approval::Auto).unwrap();
+    app.vault.set_folder("API_KEY", "work").unwrap();
+    drop(app);
+    let reopened = App::open(&home, &store).unwrap();
+    let record = reopened.vault.get("API_KEY").unwrap().unwrap();
+    assert_eq!(record.approval, Approval::Auto);
+    assert_eq!(record.folder, "work");
 }

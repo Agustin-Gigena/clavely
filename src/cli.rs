@@ -252,6 +252,8 @@ fn cmd_update() -> Result<i32, CliError> {
     let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
     let checked = std::process::Command::new(npm)
         .args(["view", "clavely@latest", "version"])
+        .env_remove("BW_SESSION")
+        .env_remove(access::API_KEY_ENV)
         .output()
         .map_err(|e| CliError::new(1, format!("failed to run `{npm}`: {e}")))?;
     if !checked.status.success() {
@@ -273,7 +275,9 @@ fn cmd_update() -> Result<i32, CliError> {
         return Ok(0);
     }
     let status = std::process::Command::new(npm)
-        .args(["install", "-g", "clavely@latest"])
+        .args(["install", "-g", "--ignore-scripts", "clavely@latest"])
+        .env_remove("BW_SESSION")
+        .env_remove(access::API_KEY_ENV)
         .status()
         .map_err(|e| CliError::new(1, format!("failed to run `{npm}`: {e}")))?;
     if status.success() {
@@ -572,9 +576,9 @@ fn format_utc(epoch: i64) -> String {
 }
 
 fn cmd_history(name: Option<&str>, json: bool) -> Result<i32, CliError> {
-    let vault = open_vault()?;
-    require_owner(&vault)?;
-    let entries = vault.usage_history(name).map_err(map_vault_error)?;
+    let app = open_app()?;
+    require_owner(&app.vault)?;
+    let entries = app.vault.usage_history(name).map_err(map_vault_error)?;
     if json {
         println!(
             "{}",
@@ -646,9 +650,9 @@ fn cmd_move(name: &str, path: &str) -> Result<i32, CliError> {
 }
 
 fn cmd_folders(json: bool) -> Result<i32, CliError> {
-    let vault = open_vault()?;
-    require_owner(&vault)?;
-    let folders = vault.folders().map_err(map_vault_error)?;
+    let app = open_app()?;
+    require_owner(&app.vault)?;
+    let folders = app.vault.folders().map_err(map_vault_error)?;
     if json {
         println!(
             "{}",
@@ -668,9 +672,13 @@ fn cmd_folders(json: bool) -> Result<i32, CliError> {
 }
 
 fn cmd_approval(name: &str, policy: Approval) -> Result<i32, CliError> {
-    let vault = open_vault()?;
-    require_owner(&vault)?;
-    if !vault.set_approval(name, policy).map_err(map_vault_error)? {
+    let app = open_app()?;
+    require_owner(&app.vault)?;
+    if !app
+        .vault
+        .set_approval(name, policy)
+        .map_err(map_vault_error)?
+    {
         return Err(CliError::new(2, format!("no such secret: {name}")));
     }
     println!("updated {name}");
@@ -678,9 +686,9 @@ fn cmd_approval(name: &str, policy: Approval) -> Result<i32, CliError> {
 }
 
 fn cmd_rm(name: &str) -> Result<i32, CliError> {
-    let vault = open_vault()?;
-    require_owner(&vault)?;
-    if !vault.remove(name).map_err(map_vault_error)? {
+    let app = open_app()?;
+    require_owner(&app.vault)?;
+    if !app.vault.remove(name).map_err(map_vault_error)? {
         return Err(CliError::new(2, format!("no such secret: {name}")));
     }
     println!("removed {name}");
@@ -703,7 +711,7 @@ fn cmd_run(with: &[String], command: &[String]) -> Result<i32, CliError> {
             )
         }
         access::AuthMode::Key(key_id) => {
-            if vault.schema_version().map_err(map_vault_error)? < 3 {
+            if vault.schema_version().map_err(map_vault_error)? < 4 {
                 return Err(CliError::new(
                     5,
                     "vault requires owner migration; run an owner command with the master key first",
@@ -783,9 +791,9 @@ fn cmd_key_create(name: &str, secrets: &[String], folders: &[String]) -> Result<
 }
 
 fn cmd_key_list(json: bool) -> Result<i32, CliError> {
-    let vault = open_vault()?;
-    require_owner(&vault)?;
-    let keys = vault.key_list().map_err(map_vault_error)?;
+    let app = open_app()?;
+    require_owner(&app.vault)?;
+    let keys = app.vault.key_list().map_err(map_vault_error)?;
     if json {
         println!(
             "{}",
@@ -872,9 +880,9 @@ fn cmd_key_revoke(name: &str, secrets: &[String], folders: &[String]) -> Result<
 }
 
 fn cmd_key_delete(name: &str) -> Result<i32, CliError> {
-    let vault = open_vault()?;
-    require_owner(&vault)?;
-    if !vault.key_delete(name).map_err(map_vault_error)? {
+    let app = open_app()?;
+    require_owner(&app.vault)?;
+    if !app.vault.key_delete(name).map_err(map_vault_error)? {
         return Err(CliError::new(2, format!("no such key: {name}")));
     }
     println!("deleted {name}");
@@ -897,8 +905,8 @@ fn cmd_key_rotate(name: &str) -> Result<i32, CliError> {
 }
 
 fn cmd_owner_passwd() -> Result<i32, CliError> {
-    let vault = open_vault()?;
-    access::change_owner_password(&vault).map_err(map_access_error)?;
+    let app = open_app()?;
+    access::change_owner_password(&app.vault).map_err(map_access_error)?;
     println!("owner password updated");
     Ok(0)
 }

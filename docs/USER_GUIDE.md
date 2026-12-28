@@ -66,7 +66,7 @@ clavely init --storage local --default-approval ask
 
 Vaults created by v0.1 migrate automatically to schema v2 when first opened. They have no owner password yet; the first command that needs owner authentication (for example `clavely set`, `clavely list`, or `clavely owner passwd`) prompts you to create one (12+ characters, entered twice on `/dev/tty`) before continuing.
 
-Vaults created by v0.2 migrate to schema v3 on the first owner open with the master key: each local value is re-encrypted under its own random data key, wrapped by the master key. API keys created before schema v3 have no capability keypair; rotate each with `clavely key rotate NAME` and update the stored token. Headless agents can then use a scoped `CLAVELY_API_KEY` with a copied/mounted `vault.db` without the OS keyring.
+Vaults created by v0.2 migrate to schema v3 on the first owner open with the master key: each local value is re-encrypted under its own random data key, wrapped by the master key. API keys created before schema v3 have no capability keypair; rotate each with `clavely key rotate NAME` and update the stored token. Vaults from earlier releases then migrate to schema v4, which authenticates authorization metadata and secret metadata with an HMAC-SHA256 MAC keyed from the master key and verified on owner open. Headless agents can then use a scoped `CLAVELY_API_KEY` with a copied/mounted `vault.db` without the OS keyring for local secrets; Bitwarden-backed secrets require owner authentication.
 
 Storage modes:
 
@@ -176,6 +176,8 @@ clavely key delete agent-cursor
 ```
 
 `key create`, `key grant`, `key revoke`, moving a secret between folders, and iterating on secrets reconcile the per-secret data-key wraps for the affected keys. `key rotate NAME` replaces the key token/keypair, deletes old wraps, rebuilds wraps for all current grants, and prints the new token once. This is also required for API keys created before schema v3.
+
+API-key mode does not resolve Bitwarden-backed secrets. Use owner authentication (a terminal and the master key/keyring) when a command needs a `bw:` reference; this keeps owner-managed Bitwarden references and grants under the metadata integrity boundary.
 
 Authentication rules:
 
@@ -293,6 +295,8 @@ When no terminal is available, an `ask` secret with no matching grant is denied 
 
 Bitwarden-backed secrets store a live reference in the vault instead of a copy of the value. Each `clavely run` asks the Bitwarden CLI for the current item, so rotation in Bitwarden takes effect immediately.
 
+Bitwarden resolution requires owner authentication (or owner-mode MCP); scoped API keys can run local encrypted secrets but cannot resolve `bw:` references. Child processes do not inherit `BW_SESSION`.
+
 Prerequisites:
 
 1. Install the Bitwarden CLI (`bw`) and log in.
@@ -385,6 +389,7 @@ What clavely does not prevent:
 
 - A process that is allowed to run with a secret can exfiltrate it (for example by base64-encoding it, encoding it into a file, or reading `/proc/<pid>/environ` as the same user).
 - Any process holding a scoped API key can decrypt and exfiltrate exactly the local secrets granted to that key; a leaked token is a capability.
+- Owner-managed authorization metadata (folders, Bitwarden references, approval policies, grants, API key rows, wraps, and secret metadata) is authenticated by a metadata MAC keyed from the master key; owner open fails closed if it was modified. Scoped API-key mode cannot verify that MAC and therefore refuses Bitwarden-backed secrets; local secrets remain protected by per-key data-key wraps.
 - Someone with root access or access to your OS keyring can read the master key, and a reader of `vault.db` can see names, descriptions, folders, grants, wrapped keys, and usage history; history never contains secret values or API key tokens.
 - Short or unusual values can make redaction noisy; they are still replaced wherever they appear in captured output.
 
@@ -422,7 +427,7 @@ Back up the vault file and the master keyring entry together. Without the keyrin
 | `clavely key delete NAME` | Delete an API key and its wrapped secret keys. |
 | `clavely key rotate NAME` | Replace the token/keypair for an existing key, rebuild wraps for current grants, and print the new `clv_...` token once. |
 | `clavely skill` | Print the agent skill (`SKILL.md`) to stdout. |
-| `clavely update` | Check npm for the latest release and run `npm install -g clavely@latest` only if a different version is available. |
+| `clavely update` | Check npm for the latest release and run `npm install -g --ignore-scripts clavely@latest` only if a different version is available; child npm commands do not receive `BW_SESSION` or `CLAVELY_API_KEY`. |
 | `clavely mcp` | Run the MCP server over stdio. Requires `CLAVELY_API_KEY` or owner auth. |
 
 Exit codes:
@@ -445,7 +450,7 @@ Exit codes:
 | `owner authentication failed` | Wrong owner password. Retry interactively; use `clavely owner passwd` to change it. |
 | `invalid API key` | `CLAVELY_API_KEY` is malformed, unknown, or was deleted. Create a new key with `clavely key create` and update the environment. |
 | `unknown secret: NAME` with a key | The name is not granted to that key (or does not exist). Run `clavely list --json` with the same key and use a visible name. |
-| `master key missing from the key store` | The OS keyring entry (`clavely` / `master-key`) is missing or unavailable. Restore the keyring entry or re-initialize a new vault; owner commands cannot decrypt local values without it. Scoped API keys with schema-v3 wraps can still decrypt only their granted secrets. |
+| `master key missing from the key store` | The OS keyring entry (`clavely` / `master-key`) is missing or unavailable. Restore the keyring entry or re-initialize a new vault; owner commands cannot decrypt local values without it. Scoped API keys with schema-v4 metadata and schema-v3 wraps can still decrypt only their granted local secrets. |
 | `system keyring error` | No usable OS keyring or a locked keyring. Unlock the keyring/Secret Service and retry. |
 | `API key has no wrap for NAME; rotate the key or sync grants` | The key predates schema v3 or its wrapped key was removed. Run `clavely key rotate NAME` as owner (or re-grant the secret) and update the stored token. |
 | `denied by user or no terminal available` / exit code 3 | An `ask` secret needs approval in a terminal, or the user denied it. Approve it, add a grant by running in a TTY with `remember`, or use `clavely approval NAME auto` when appropriate. |

@@ -330,6 +330,28 @@ fn scoped_mcp_key_filters_tools_and_revokes_dynamically() {
     let denied = recv_response(&mut stdout, 4);
     assert_eq!(denied["result"]["isError"], true);
 
+    let rotated = owner_cmd(home, &["key", "rotate", "bot"]).output().unwrap();
+    assert!(
+        rotated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rotated.stderr)
+    );
+    send(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0", "id": 6, "method": "tools/call",
+            "params": { "name": "run_command", "arguments": {
+                "command": "true", "secrets": ["API_KEY"]
+            } }
+        }),
+    );
+    let rotated_call = recv_response(&mut stdout, 6);
+    assert_eq!(rotated_call["result"]["isError"], true);
+    assert!(rotated_call["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("invalid API key"));
+
     let deleted = owner_cmd(home, &["key", "delete", "bot"]).output().unwrap();
     assert!(deleted.status.success());
 

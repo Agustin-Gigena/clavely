@@ -22,8 +22,8 @@
 
 - **Values stay out of the model context.** Secrets are `{ name, value, description }`; agents can list only `name` and `description`. There is no command, tool, or flag that prints a value.
 - **Built for agent harnesses.** A small Rust CLI, a skill that teaches safe usage, and a two-tool stdio MCP server: `list_secrets` and `run_command`.
-- **Approval is the default.** `ask` secrets require confirmation on `/dev/tty`; a remembered grant is bound to the project root, secret name, and SHA-256 fingerprint of the exact command.
-- **Scoped access for agents, enforced with keys.** Each local secret is encrypted with its own random data key. Owner access unwraps that key with the OS keyring master key; each `CLAVELY_API_KEY` holds an X25519 capability keypair and receives only the secret keys granted to it, wrapped to its public key. A leaked or headless agent key can decrypt only its granted local secrets, without the master key or OS keyring. Folder grants include descendants and future secrets. Child processes never see `CLAVELY_API_KEY`.
+- **Approval is the default.** `ask` secrets require confirmation on `/dev/tty`; a remembered grant is bound to the project root, secret name, and a length-prefixed SHA-256 fingerprint of the exact argv vector (shell-quoted for display).
+- **Scoped access for agents, enforced with keys.** Each local secret is encrypted with its own random data key. Owner access unwraps that key with the OS keyring master key; each `CLAVELY_API_KEY` holds an X25519 capability keypair and receives only the secret keys granted to it, wrapped to its public key. A leaked or headless agent key can decrypt only its granted local secrets, without the master key or OS keyring. Folder grants include descendants and future secrets. Child processes never see `CLAVELY_API_KEY` or `BW_SESSION`; Bitwarden-backed secrets require owner authentication and are not resolved with an API key.
 - **Local-first, with live vault references.** Encrypt values locally with XChaCha20-Poly1305 per-secret data keys, or store a `bw:item[/field]` reference that resolves from Bitwarden on every run.
 
 > To let a coding agent install the CLI, skill, and MCP server into its own harness, paste the prompt from [agent-install.md](agent-install.md).
@@ -162,7 +162,7 @@ Exit codes: `0` success (or the child's exit code for `run`), `2` usage/config/a
 
 Vaults created by v0.1 migrate automatically to schema v2 on first open. They have no owner password yet; the first command that needs owner authentication prompts you to create one (12+ chars on `/dev/tty`) and stores its Argon2id hash.
 
-Vaults created by v0.2 migrate to schema v3 on the first owner open with the master key: each local value is re-encrypted under its own random data key, wrapped by the master key. Legacy API keys created before schema v3 do not have a capability keypair; their grants remain visible, but local secrets cannot be decrypted until you run `clavely key rotate NAME` and update the stored token. Headless/Dev Container agents should use rotated `CLAVELY_API_KEY` values and can run with only `vault.db`, without the OS keyring.
+Vaults created by v0.2 migrate to schema v3 on the first owner open with the master key: each local value is re-encrypted under its own random data key, wrapped by the master key. Legacy API keys created before schema v3 do not have a capability keypair; their grants remain visible, but local secrets cannot be decrypted until you run `clavely key rotate NAME` and update the stored token. Vaults from earlier releases then migrate to schema v4, which adds an HMAC-SHA256 metadata MAC keyed from the master key and verified fail-closed on owner open. Headless/Dev Container agents should use rotated `CLAVELY_API_KEY` values and can run local secrets with only `vault.db`, without the OS keyring; Bitwarden-backed secrets require owner authentication.
 
 ## Approval
 
@@ -183,6 +183,7 @@ In scope:
 - Use of a secret without the user's consent (approval flow).
 - Confidentiality at rest if the vault file is copied (values are encrypted under per-secret data keys).
 - Capability scoping for agents: an API key can decrypt only local secrets that have a data-key wrap for that key, even if the agent has read access to `vault.db`.
+- Integrity of owner-managed authorization metadata (`source`, `bw_ref`, `folder`, policies, grants, API key rows, and wraps) via an HMAC-SHA256 metadata MAC keyed from the master key and checked fail-closed on owner open.
 
 Out of scope (documented, not prevented):
 
@@ -198,6 +199,7 @@ Out of scope (documented, not prevented):
 - Owner wrap: DEK encrypted with XChaCha20-Poly1305 under the master key with AAD bound to the secret name (`clavely:wrap:v1:owner:<name>`).
 - API capability keys: `clv_` tokens contain a 32-byte X25519 private seed. The vault stores only the token's SHA-256 hash for lookup and the X25519 public key. To grant a secret to a key, the owner generates an ephemeral X25519 keypair, derives a wrap key with HKDF-SHA256 from the ECDH shared secret, and encrypts the DEK with XChaCha20-Poly1305 bound to key id, public key, and secret name. The API key holder unwraps only those wrapped DEKs; it never needs the master key.
 - Blob formats are versioned (`0x01 || nonce(24) || ciphertext+tag(16)` for values/owner wraps, and a versioned ephemeral-public + nonce + ciphertext envelope for API wraps) so envelopes can evolve without touching metadata.
+- Metadata MAC: all authorization-relevant metadata rows and the secrets metadata (`description`, `source`, `value_enc`, `bw_ref`, `folder`) are serialized canonically and authenticated with HMAC-SHA256 using a key derived from the master key via HKDF-SHA256. Owner open verifies it fail-closed; metadata mutations reseal it in the same SQLite transaction.
 - Process memory holding secrets is zeroized where practical.
 
 ### Post-quantum note
@@ -207,7 +209,7 @@ Local value encryption is symmetric XChaCha20-Poly1305; a 256-bit key retains ro
 ## Limitations
 
 - `ask` secrets cannot be used without a terminal unless a grant exists or the policy is `auto`.
-- Owner operations (`init`, `set`, `move`, `key ...`, and owner-mode `run`/`mcp`) require the OS keyring to unwrap the master key. Headless environments without a Secret Service can still use `list`, `run`, and `mcp` with a scoped `CLAVELY_API_KEY` and a copied/mounted `vault.db` that already has schema v3 wraps for that key.
+- Owner operations (`init`, `set`, `move`, `key ...`, and owner-mode `run`/`mcp`) require the OS keyring to unwrap the master key. Headless environments without a Secret Service can still use `list`, `run`, and `mcp` with a scoped `CLAVELY_API_KEY` and a copied/mounted `vault.db` that already has schema v4 metadata MAC and schema v3 wraps for that key. Bitwarden-backed secrets require owner authentication and cannot be resolved by an API key.
 - Legacy API keys from schema v2 have no capability keypair and cannot decrypt local secrets until rotated with `clavely key rotate NAME`.
 - Bitwarden resolution requires `BW_SESSION`; an expired session returns exit code 4 until the user unlocks the vault again.
 - MCP `run_command` buffers output until the command finishes (no streaming).
@@ -228,7 +230,7 @@ node --check scripts/set-npm-version.js
 
 ### Releasing and npm Trusted Publishing
 
-The release workflow publishes with npm Trusted Publishing (OIDC) from GitHub Actions: the `publish` job has `id-token: write`, runs on Node 24, and installs npm >= 11.5.1 before publishing. It does not use an `NPM_TOKEN` secret or `NODE_AUTH_TOKEN`; the repository must be public.
+The release workflow publishes with npm Trusted Publishing (OIDC) from GitHub Actions: the `publish` job has `id-token: write`, runs on Node 24, installs pinned npm 11.21.3 with `--ignore-scripts`, verifies that the tag commit is an ancestor of `origin/main`, and pins all third-party Actions to full commit SHAs. It does not use an `NPM_TOKEN` secret or `NODE_AUTH_TOKEN`; the repository must be public.
 
 Published package: `clavely` (unscoped, one Trusted Publisher). The tarball contains the Node shim (`bin/clavely.js`) and the five prebuilt binaries under `bin/<platform>/` (`linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `win32-x64`); the shim selects the host binary.
 

@@ -60,7 +60,8 @@ impl App {
         }
         let cipher = Cipher::generate();
         store.set(&cipher.key_bytes())?;
-        let vault = Vault::open(&db)?;
+        let vault = Vault::open_with_master(&db, &cipher)?;
+        vault.seal_metadata_mac(&cipher)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -79,8 +80,10 @@ impl App {
             .ok_or(AppError::KeyStore(KeyStoreError::MissingKey))?;
         let cipher =
             Cipher::from_bytes(&key).map_err(|_| AppError::KeyStore(KeyStoreError::InvalidKey))?;
-        let vault = Vault::open(&db)?;
+        let vault = Vault::open_with_master(&db, &cipher)?;
+        vault.verify_metadata_mac(&cipher)?;
         vault.migrate_encryption(&cipher)?;
+        vault.seal_metadata_mac(&cipher)?;
         Ok(Self { vault, cipher })
     }
 }

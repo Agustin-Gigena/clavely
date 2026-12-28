@@ -98,8 +98,24 @@ pub fn project_root(start: &Path) -> PathBuf {
     }
 }
 
+fn shell_quote(arg: &str) -> String {
+    if arg.is_empty() {
+        return "''".to_string();
+    }
+    if arg
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"_@%+=:,./-".contains(&b))
+    {
+        return arg.to_string();
+    }
+    format!("'{}'", arg.replace('\'', "'\\''"))
+}
+
 pub fn command_display(argv: &[String]) -> String {
-    argv.join(" ")
+    argv.iter()
+        .map(|arg| shell_quote(arg))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn escape_display(input: &str) -> String {
@@ -119,11 +135,15 @@ fn escape_display(input: &str) -> String {
     out
 }
 
-pub fn command_fingerprint(project: &Path, command: &str) -> [u8; 32] {
+pub fn command_fingerprint(project: &Path, argv: &[String]) -> [u8; 32] {
     let mut hasher = Sha256::new();
-    hasher.update(project.to_string_lossy().as_bytes());
-    hasher.update([0u8]);
-    hasher.update(command.as_bytes());
+    let project = project.to_string_lossy();
+    hasher.update((project.len() as u64).to_be_bytes());
+    hasher.update(project.as_bytes());
+    for arg in argv {
+        hasher.update((arg.len() as u64).to_be_bytes());
+        hasher.update(arg.as_bytes());
+    }
     hasher.finalize().into()
 }
 
@@ -131,11 +151,12 @@ pub fn check_and_prompt(
     vault: &Vault,
     prompter: &dyn Prompter,
     project: &Path,
-    command: &str,
+    argv: &[String],
     secrets: &[SecretApproval],
 ) -> Result<(), ApprovalError> {
     let project_str = project.to_string_lossy().to_string();
-    let hash = command_fingerprint(project, command);
+    let hash = command_fingerprint(project, argv);
+    let command = command_display(argv);
     let mut pending: Vec<&SecretApproval> = Vec::new();
     for secret in secrets {
         if secret.approval == Approval::Auto {
@@ -163,7 +184,7 @@ pub fn check_and_prompt(
         }
     }
     prompt.push_str(&format!("  project: {}\n", escape_display(&project_str)));
-    prompt.push_str(&format!("  command: {}\n", escape_display(command)));
+    prompt.push_str(&format!("  command: {}\n", escape_display(&command)));
     prompt.push_str("Allow? [o] once / [r] remember this command for this project / [n] deny: ");
     match prompter.ask(&prompt) {
         Some(Decision::Once) => Ok(()),

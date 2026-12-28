@@ -16,11 +16,12 @@ clap = { version = "4", features = ["derive"] }
 dirs = "5"
 hex = "0.4"
 hkdf = "0.12"
-keyring = "2"
+hmac = "0.12"
+keyring = "4"
 rand = "0.8"
 rmcp = { version = "3", features = ["server", "transport-io"] }
 rpassword = "7"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

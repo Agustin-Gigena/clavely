@@ -963,12 +963,15 @@ fn update_checks_latest_and_installs_only_when_outdated() {
     let bin_dir = dir.path().join("bin");
     std::fs::create_dir_all(&bin_dir).unwrap();
     let log = dir.path().join("npm.args");
+    let envlog = dir.path().join("npm.env");
     let npm = bin_dir.join("npm");
     std::fs::write(
         &npm,
         format!(
-            "#!/bin/sh\nif [ \"$1\" = \"view\" ]; then printf '%s\\n' \"$FAKE_NPM_VERSION\"; exit 0; fi\nprintf '%s\\n' \"$@\" > '{}'\n",
-            log.display()
+            "#!/bin/sh\nif [ \"$1\" = \"view\" ]; then printf '%s\\n' \"$FAKE_NPM_VERSION\"; printf 'view:%s:%s\\n' \"${{BW_SESSION:-}}\" \"${{CLAVELY_API_KEY:-}}\" >> '{}'; exit 0; fi\nprintf '%s\\n' \"$@\" > '{}'\nprintf 'install:%s:%s\\n' \"${{BW_SESSION:-}}\" \"${{CLAVELY_API_KEY:-}}\" >> '{}'\n",
+            envlog.display(),
+            log.display(),
+            envlog.display()
         ),
     )
     .unwrap();
@@ -985,6 +988,7 @@ fn update_checks_latest_and_installs_only_when_outdated() {
         }
     }
     let _ = std::fs::remove_file(&log);
+    let _ = std::fs::remove_file(&envlog);
 
     let original_path = std::env::var("PATH").unwrap_or_default();
     let path = format!("{}:{original_path}", bin_dir.display());
@@ -993,6 +997,8 @@ fn update_checks_latest_and_installs_only_when_outdated() {
             .arg("update")
             .env("PATH", &path)
             .env("FAKE_NPM_VERSION", version)
+            .env("BW_SESSION", "secret-session")
+            .env("CLAVELY_API_KEY", "clv_secret")
             .stdin(Stdio::null())
             .output()
             .unwrap()
@@ -1008,6 +1014,8 @@ fn update_checks_latest_and_installs_only_when_outdated() {
     assert!(String::from_utf8_lossy(&outdated.stdout).contains("9.9.9"));
     assert_eq!(
         std::fs::read_to_string(&log).unwrap(),
-        "install\n-g\nclavely@latest\n"
+        "install\n-g\n--ignore-scripts\nclavely@latest\n"
     );
+    let envlog = std::fs::read_to_string(&envlog).unwrap();
+    assert_eq!(envlog, "view::\nview::\ninstall::\n");
 }

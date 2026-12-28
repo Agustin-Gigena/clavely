@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
+use zeroize::Zeroizing;
 
 use crate::access;
-use crate::crypto::{owner_wrap_context, Cipher};
+use crate::crypto::{mac_metadata, metadata_mac_key, owner_wrap_context, Cipher};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -182,18 +183,26 @@ fn normalized_folders(folders: &[String]) -> Result<Vec<String>, VaultError> {
 
 pub struct Vault {
     conn: Connection,
+    metadata_mac_key: Option<Zeroizing<[u8; 32]>>,
 }
 
 impl Vault {
     pub fn open(path: &Path) -> Result<Self, VaultError> {
-        Self::init(Connection::open(path)?)
+        Self::init(Connection::open(path)?, None)
+    }
+
+    pub fn open_with_master(path: &Path, master: &Cipher) -> Result<Self, VaultError> {
+        Self::init(Connection::open(path)?, Some(metadata_mac_key(master)))
     }
 
     pub fn open_in_memory() -> Result<Self, VaultError> {
-        Self::init(Connection::open_in_memory()?)
+        Self::init(Connection::open_in_memory()?, None)
     }
 
-    fn init(conn: Connection) -> Result<Self, VaultError> {
+    fn init(
+        conn: Connection,
+        metadata_mac_key: Option<Zeroizing<[u8; 32]>>,
+    ) -> Result<Self, VaultError> {
         conn.execute_batch(
             "PRAGMA foreign_keys = ON;
              PRAGMA busy_timeout = 5000;
@@ -258,7 +267,10 @@ impl Vault {
                used_at INTEGER NOT NULL
              );",
         )?;
-        let vault = Self { conn };
+        let vault = Self {
+            conn,
+            metadata_mac_key,
+        };
         vault.migrate()?;
         Ok(vault)
     }
@@ -431,13 +443,15 @@ impl Vault {
         secret_name: &str,
         wrap: &[u8],
     ) -> Result<(), VaultError> {
-        self.conn.execute(
-            "INSERT INTO api_key_secret_wraps (key_id, secret_name, wrap)
-             VALUES (?1, ?2, ?3)
-             ON CONFLICT(key_id, secret_name) DO UPDATE SET wrap = excluded.wrap",
-            params![key_id, secret_name, wrap],
-        )?;
-        Ok(())
+        self.with_write_tx(|conn| {
+            conn.execute(
+                "INSERT INTO api_key_secret_wraps (key_id, secret_name, wrap)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(key_id, secret_name) DO UPDATE SET wrap = excluded.wrap",
+                params![key_id, secret_name, wrap],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn key_wrap(&self, key_id: i64, secret_name: &str) -> Result<Option<Vec<u8>>, VaultError> {
@@ -452,27 +466,33 @@ impl Vault {
     }
 
     pub fn delete_key_wrap(&self, key_id: i64, secret_name: &str) -> Result<(), VaultError> {
-        self.conn.execute(
-            "DELETE FROM api_key_secret_wraps WHERE key_id = ?1 AND secret_name = ?2",
-            params![key_id, secret_name],
-        )?;
-        Ok(())
+        self.with_write_tx(|conn| {
+            conn.execute(
+                "DELETE FROM api_key_secret_wraps WHERE key_id = ?1 AND secret_name = ?2",
+                params![key_id, secret_name],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn delete_key_wraps_for_key(&self, key_id: i64) -> Result<(), VaultError> {
-        self.conn.execute(
-            "DELETE FROM api_key_secret_wraps WHERE key_id = ?1",
-            params![key_id],
-        )?;
-        Ok(())
+        self.with_write_tx(|conn| {
+            conn.execute(
+                "DELETE FROM api_key_secret_wraps WHERE key_id = ?1",
+                params![key_id],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn delete_key_wraps_for_secret(&self, secret_name: &str) -> Result<(), VaultError> {
-        self.conn.execute(
-            "DELETE FROM api_key_secret_wraps WHERE secret_name = ?1",
-            params![secret_name],
-        )?;
-        Ok(())
+        self.with_write_tx(|conn| {
+            conn.execute(
+                "DELETE FROM api_key_secret_wraps WHERE secret_name = ?1",
+                params![secret_name],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn key_wraps_for_key(&self, key_id: i64) -> Result<Vec<(String, Vec<u8>)>, VaultError> {
@@ -535,12 +555,79 @@ impl Vault {
         self.conn.execute_batch("BEGIN IMMEDIATE;")?;
         match f(&self.conn) {
             Ok(value) => {
+                if let Some(key) = self.metadata_mac_key.as_ref() {
+                    if let Err(error) = refresh_metadata_mac(&self.conn, key) {
+                        let _ = self.conn.execute_batch("ROLLBACK;");
+                        return Err(error);
+                    }
+                }
                 self.conn.execute_batch("COMMIT;")?;
                 Ok(value)
             }
             Err(err) => {
                 let _ = self.conn.execute_batch("ROLLBACK;");
                 Err(err)
+            }
+        }
+    }
+
+    pub fn verify_metadata_mac(&self, master: &Cipher) -> Result<(), VaultError> {
+        let key = metadata_mac_key(master);
+        let expected = compute_metadata_mac(&self.conn, &key)?;
+        let stored: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'metadata_mac'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match stored {
+            Some(stored) => {
+                let bytes = hex::decode(stored).map_err(|_| VaultError::Corrupt)?;
+                if bytes.as_slice() != expected.as_slice() {
+                    return Err(VaultError::Corrupt);
+                }
+                Ok(())
+            }
+            None if self.schema_version()? >= 4 => Err(VaultError::Corrupt),
+            None => Ok(()),
+        }
+    }
+
+    pub fn seal_metadata_mac(&self, master: &Cipher) -> Result<(), VaultError> {
+        let key = metadata_mac_key(master);
+        let expected = compute_metadata_mac(&self.conn, &key)?;
+        let stored: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'metadata_mac'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let expected_hex = hex::encode(expected);
+        if self.schema_version()? >= 4 && stored.as_deref() == Some(expected_hex.as_str()) {
+            return Ok(());
+        }
+        self.conn.execute_batch("BEGIN IMMEDIATE;")?;
+        let result = (|| {
+            self.conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('schema_version', '4')
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [],
+            )?;
+            refresh_metadata_mac(&self.conn, &key)?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                self.conn.execute_batch("COMMIT;")?;
+                Ok(())
+            }
+            Err(error) => {
+                let _ = self.conn.execute_batch("ROLLBACK;");
+                Err(error)
             }
         }
     }
@@ -623,11 +710,13 @@ impl Vault {
 
     pub fn set_folder(&self, name: &str, folder: &str) -> Result<bool, VaultError> {
         let normalized = access::normalize_folder(folder).map_err(|_| VaultError::InvalidFolder)?;
-        let changed = self.conn.execute(
-            "UPDATE secrets SET folder = ?2 WHERE name = ?1",
-            params![name, normalized],
-        )?;
-        Ok(changed > 0)
+        self.with_write_tx(|conn| {
+            let changed = conn.execute(
+                "UPDATE secrets SET folder = ?2 WHERE name = ?1",
+                params![name, normalized],
+            )?;
+            Ok(changed > 0)
+        })
     }
 
     pub fn folders(&self) -> Result<Vec<FolderSummary>, VaultError> {
@@ -660,12 +749,14 @@ impl Vault {
     }
 
     pub fn set_owner_password_hash(&self, hash: &str) -> Result<(), VaultError> {
-        self.conn.execute(
-            "INSERT INTO settings (key, value) VALUES ('owner_password_hash', ?1)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![hash],
-        )?;
-        Ok(())
+        self.with_write_tx(|conn| {
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('owner_password_hash', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![hash],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn get(&self, name: &str) -> Result<Option<SecretRecord>, VaultError> {
@@ -709,11 +800,13 @@ impl Vault {
     }
 
     pub fn set_approval(&self, name: &str, approval: Approval) -> Result<bool, VaultError> {
-        let changed = self.conn.execute(
-            "UPDATE policies SET approval = ?2 WHERE name = ?1",
-            params![name, approval.as_str()],
-        )?;
-        Ok(changed > 0)
+        self.with_write_tx(|conn| {
+            let changed = conn.execute(
+                "UPDATE policies SET approval = ?2 WHERE name = ?1",
+                params![name, approval.as_str()],
+            )?;
+            Ok(changed > 0)
+        })
     }
 
     pub fn remove(&self, name: &str) -> Result<bool, VaultError> {
@@ -802,12 +895,14 @@ impl Vault {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
-        self.conn.execute(
-            "INSERT OR IGNORE INTO grants (project, name, command_hash, created_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![project, name, command_hash, now],
-        )?;
-        Ok(())
+        self.with_write_tx(|conn| {
+            conn.execute(
+                "INSERT OR IGNORE INTO grants (project, name, command_hash, created_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![project, name, command_hash, now],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn settings(&self) -> Result<Settings, VaultError> {
@@ -1148,9 +1243,225 @@ impl Vault {
     }
 
     pub fn key_delete(&self, name: &str) -> Result<bool, VaultError> {
-        let changed = self
-            .conn
-            .execute("DELETE FROM api_keys WHERE name = ?1", params![name])?;
-        Ok(changed > 0)
+        let changed = self.with_write_tx(|conn| {
+            let changed = conn.execute("DELETE FROM api_keys WHERE name = ?1", params![name])?;
+            Ok(changed > 0)
+        })?;
+        Ok(changed)
     }
+}
+
+fn push_field(out: &mut Vec<u8>, value: &[u8]) {
+    out.extend_from_slice(&(value.len() as u64).to_be_bytes());
+    out.extend_from_slice(value);
+}
+
+fn push_opt_str(out: &mut Vec<u8>, value: Option<&str>) {
+    match value {
+        Some(value) => {
+            out.push(1);
+            push_field(out, value.as_bytes());
+        }
+        None => out.push(0),
+    }
+}
+
+fn push_opt_blob(out: &mut Vec<u8>, value: Option<&[u8]>) {
+    match value {
+        Some(value) => {
+            out.push(1);
+            push_field(out, value);
+        }
+        None => out.push(0),
+    }
+}
+
+fn metadata_bytes(conn: &Connection) -> Result<Vec<u8>, VaultError> {
+    let mut out = Vec::new();
+    push_field(&mut out, b"clavely:metadata:v1");
+
+    {
+        push_field(&mut out, b"settings");
+        let mut stmt = conn.prepare(
+            "SELECT key, value FROM settings WHERE key <> 'metadata_mac' ORDER BY key ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (key, value) = row?;
+            push_field(&mut out, key.as_bytes());
+            push_field(&mut out, value.as_bytes());
+        }
+    }
+    {
+        push_field(&mut out, b"secrets");
+        let mut stmt = conn.prepare(
+            "SELECT name, description, source, value_enc, bw_ref, folder
+             FROM secrets ORDER BY name ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<Vec<u8>>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, String>(5)?,
+            ))
+        })?;
+        for row in rows {
+            let (name, description, source, value_enc, bw_ref, folder) = row?;
+            push_field(&mut out, name.as_bytes());
+            push_field(&mut out, description.as_bytes());
+            push_field(&mut out, source.as_bytes());
+            push_opt_blob(&mut out, value_enc.as_deref());
+            push_opt_str(&mut out, bw_ref.as_deref());
+            push_field(&mut out, folder.as_bytes());
+        }
+    }
+    {
+        push_field(&mut out, b"policies");
+        let mut stmt = conn.prepare("SELECT name, approval FROM policies ORDER BY name ASC")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (name, approval) = row?;
+            push_field(&mut out, name.as_bytes());
+            push_field(&mut out, approval.as_bytes());
+        }
+    }
+    {
+        push_field(&mut out, b"grants");
+        let mut stmt = conn.prepare(
+            "SELECT project, name, command_hash, created_at FROM grants
+             ORDER BY project ASC, name ASC, command_hash ASC, created_at ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Vec<u8>>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })?;
+        for row in rows {
+            let (project, name, hash, created_at) = row?;
+            push_field(&mut out, project.as_bytes());
+            push_field(&mut out, name.as_bytes());
+            push_field(&mut out, &hash);
+            push_field(&mut out, &created_at.to_be_bytes());
+        }
+    }
+    {
+        push_field(&mut out, b"api_keys");
+        let mut stmt = conn.prepare(
+            "SELECT id, name, token_hash, public_key, created_at FROM api_keys
+             ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Vec<u8>>(2)?,
+                row.get::<_, Option<Vec<u8>>>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, name, token_hash, public_key, created_at) = row?;
+            push_field(&mut out, &id.to_be_bytes());
+            push_field(&mut out, name.as_bytes());
+            push_field(&mut out, &token_hash);
+            push_opt_blob(&mut out, public_key.as_deref());
+            push_field(&mut out, &created_at.to_be_bytes());
+        }
+    }
+    {
+        push_field(&mut out, b"secret_keys");
+        let mut stmt = conn.prepare(
+            "SELECT secret_name, owner_wrap, created_at FROM secret_keys
+             ORDER BY secret_name ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Vec<u8>>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (secret_name, owner_wrap, created_at) = row?;
+            push_field(&mut out, secret_name.as_bytes());
+            push_field(&mut out, &owner_wrap);
+            push_field(&mut out, &created_at.to_be_bytes());
+        }
+    }
+    {
+        push_field(&mut out, b"api_key_secret_wraps");
+        let mut stmt = conn.prepare(
+            "SELECT key_id, secret_name, wrap FROM api_key_secret_wraps
+             ORDER BY key_id ASC, secret_name ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Vec<u8>>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (key_id, secret_name, wrap) = row?;
+            push_field(&mut out, &key_id.to_be_bytes());
+            push_field(&mut out, secret_name.as_bytes());
+            push_field(&mut out, &wrap);
+        }
+    }
+    {
+        push_field(&mut out, b"api_key_secret_grants");
+        let mut stmt = conn.prepare(
+            "SELECT key_id, secret_name FROM api_key_secret_grants
+             ORDER BY key_id ASC, secret_name ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (key_id, secret_name) = row?;
+            push_field(&mut out, &key_id.to_be_bytes());
+            push_field(&mut out, secret_name.as_bytes());
+        }
+    }
+    {
+        push_field(&mut out, b"api_key_folder_grants");
+        let mut stmt = conn.prepare(
+            "SELECT key_id, folder FROM api_key_folder_grants
+             ORDER BY key_id ASC, folder ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (key_id, folder) = row?;
+            push_field(&mut out, &key_id.to_be_bytes());
+            push_field(&mut out, folder.as_bytes());
+        }
+    }
+    Ok(out)
+}
+
+fn compute_metadata_mac(conn: &Connection, key: &[u8; 32]) -> Result<[u8; 32], VaultError> {
+    let data = metadata_bytes(conn)?;
+    Ok(mac_metadata(key, &data))
+}
+
+fn refresh_metadata_mac(conn: &Connection, key: &[u8; 32]) -> Result<(), VaultError> {
+    let mac = compute_metadata_mac(conn, key)?;
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES ('metadata_mac', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![hex::encode(mac)],
+    )?;
+    Ok(())
 }
