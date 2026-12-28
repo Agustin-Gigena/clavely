@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/clavely"><img alt="npm" src="https://img.shields.io/npm/v/clavely?labelColor=0b0f19&color=22d3ee&style=flat-square"></a>
-  <a href="LICENSE-MIT"><img alt="license" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-e879f9?labelColor=0b0f19&style=flat-square"></a>
+  <a href="LICENSE-MIT"><img alt="license" src="https://img.shields.io/badge/license-MIT-e879f9?labelColor=0b0f19&style=flat-square"></a>
   <img alt="MCP stdio" src="https://img.shields.io/badge/MCP-stdio-818cf8?labelColor=0b0f19&style=flat-square">
   <img alt="Rust CLI" src="https://img.shields.io/badge/CLI-Rust-67e8f9?labelColor=0b0f19&style=flat-square">
 </p>
@@ -226,7 +226,7 @@ Published package: `clavely` (unscoped, one Trusted Publisher). The tarball cont
 
 npm only allows configuring a Trusted Publisher for a package that already exists on the registry. Bootstrap `clavely` once before the first OIDC release:
 
-1. Create a minimal package (a `0.0.1` placeholder is enough: `name`, `version`, `license: "MIT OR Apache-2.0"`, `repository`).
+1. Create a minimal package (a `0.0.1` placeholder is enough: `name`, `version`, `license: "MIT"`, `repository`).
 2. Publish it with `npm publish --access public`, approving the one-time password interactively (or with a temporary automation or granular access token with publish rights and 2FA bypass, revoked afterwards; never store that token in the repository or as an `NPM_TOKEN` secret).
 3. Configure the Trusted Publisher for `clavely` (settings below). The release workflow then publishes real releases with OIDC and automatic provenance.
 
@@ -282,4 +282,4 @@ If clavely is useful to you, consider sponsoring its development on [GitHub Spon
 
 ## License
 
-Dual-licensed under MIT or Apache-2.0, at your option.
+Licensed under the MIT License. See [LICENSE-MIT](LICENSE-MIT).
