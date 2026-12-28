@@ -1,4 +1,7 @@
-use clavely::crypto::{Cipher, CryptoError, BLOB_VERSION};
+use clavely::crypto::{
+    api_public_key, generate_api_key_seed, open_key_from_public, seal_key_to_public, Cipher,
+    CryptoError, BLOB_VERSION,
+};
 
 const VALUE: &str = "s3cr3t-value\nline two";
 
@@ -76,5 +79,50 @@ fn key_roundtrip_through_bytes() {
     assert!(matches!(
         Cipher::from_bytes(&[0u8; 31]),
         Err(CryptoError::InvalidBlob)
+    ));
+}
+
+#[test]
+fn owner_key_wrap_roundtrip_is_context_and_key_bound() {
+    let master = Cipher::generate();
+    let dek = Cipher::generate().key_bytes();
+    let blob = master.wrap_key("owner:API_KEY", &dek).unwrap();
+    assert_eq!(&*master.unwrap_key("owner:API_KEY", &blob).unwrap(), &dek);
+    assert!(matches!(
+        master.unwrap_key("owner:OTHER_KEY", &blob),
+        Err(CryptoError::Decrypt)
+    ));
+    let other = Cipher::generate();
+    assert!(matches!(
+        other.unwrap_key("owner:API_KEY", &blob),
+        Err(CryptoError::Decrypt)
+    ));
+}
+
+#[test]
+fn api_key_seals_and_opens_dek_bound_to_context_and_identity() {
+    let seed = generate_api_key_seed();
+    let public_key = api_public_key(&seed);
+    let dek = Cipher::generate().key_bytes();
+    let blob = seal_key_to_public(&public_key, "api:1:pub:API_KEY", &dek).unwrap();
+    assert_eq!(
+        &*open_key_from_public(&seed, "api:1:pub:API_KEY", &blob).unwrap(),
+        &dek
+    );
+    assert!(matches!(
+        open_key_from_public(&seed, "api:1:pub:OTHER_KEY", &blob),
+        Err(CryptoError::Decrypt)
+    ));
+    let other = generate_api_key_seed();
+    assert!(matches!(
+        open_key_from_public(&other, "api:1:pub:API_KEY", &blob),
+        Err(CryptoError::Decrypt)
+    ));
+    let mut tampered = blob.clone();
+    let last = tampered.len() - 1;
+    tampered[last] ^= 0x01;
+    assert!(matches!(
+        open_key_from_public(&seed, "api:1:pub:API_KEY", &tampered),
+        Err(CryptoError::Decrypt)
     ));
 }

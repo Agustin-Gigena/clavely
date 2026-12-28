@@ -66,6 +66,8 @@ clavely init --storage local --default-approval ask
 
 Vaults created by v0.1 migrate automatically to schema v2 when first opened. They have no owner password yet; the first command that needs owner authentication (for example `clavely set`, `clavely list`, or `clavely owner passwd`) prompts you to create one (12+ characters, entered twice on `/dev/tty`) before continuing.
 
+Vaults created by v0.2 migrate to schema v3 on the first owner open with the master key: each local value is re-encrypted under its own random data key, wrapped by the master key. API keys created before schema v3 have no capability keypair; rotate each with `clavely key rotate NAME` and update the stored token. Headless agents can then use a scoped `CLAVELY_API_KEY` with a copied/mounted `vault.db` without the OS keyring.
+
 Storage modes:
 
 | Mode | Local secrets | Bitwarden references | Default source for `clavely set` |
@@ -81,7 +83,7 @@ What `init` creates:
 - A `vault.db` file in the clavely configuration directory (normally `~/.config/clavely` on Linux; the OS config directory on macOS and Windows).
 - A random 256-bit master key stored in your OS keyring under service `clavely`, account `master-key`.
 
-The vault stores encrypted values and metadata. The master key is not in `vault.db`. There is no passphrase fallback in v1: if the keyring entry is lost or the keyring is wiped, the local secret values cannot be recovered. Keep backups of the OS keyring and the vault file together, and do not paste secret values into issue reports or chat logs.
+The vault stores metadata, per-secret data-key wraps, and encrypted values. Each local secret has its own random 256-bit data key; the master key wraps that data key for the owner. The master key is not in `vault.db`. There is no passphrase fallback in v0.2: if the keyring entry is lost or the keyring is wiped, the owner cannot decrypt local secret values. Keep backups of the OS keyring and the vault file together, and do not paste secret values into issue reports or chat logs.
 
 `CLAVELY_HOME` overrides the vault directory. A clavely installation uses one keyring entry, so do not initialize multiple vaults in different directories without preserving their master keys.
 
@@ -149,7 +151,7 @@ Changing an existing password first verifies the current password. The password 
 
 ### API keys
 
-Agents and automation use scoped API keys instead of the owner password. Keys have the form `clv_` followed by 64 lowercase hex characters. The raw token is printed once at creation; only its SHA-256 hash is stored in the vault.
+Agents and automation use scoped API keys instead of the owner password. Keys have the form `clv_` followed by 64 lowercase hex characters. The token is both the API key and an X25519 capability private key (its 32-byte seed). The raw token is printed once at creation; the vault stores its SHA-256 hash for lookup, its X25519 public key, and only the per-secret data keys wrapped to that public key for granted secrets. A holder of the token can decrypt only those wrapped secret keys, without the master key or OS keyring.
 
 ```sh
 clavely key create agent-cursor --folder work --secret OPENAI_API_KEY
@@ -169,8 +171,11 @@ Manage keys (owner authentication required):
 clavely key list [--json]
 clavely key grant agent-cursor --folder work/clients
 clavely key revoke agent-cursor --secret OPENAI_API_KEY
+clavely key rotate agent-cursor
 clavely key delete agent-cursor
 ```
+
+`key create`, `key grant`, `key revoke`, moving a secret between folders, and iterating on secrets reconcile the per-secret data-key wraps for the affected keys. `key rotate NAME` replaces the key token/keypair, deletes old wraps, rebuilds wraps for all current grants, and prints the new token once. This is also required for API keys created before schema v3.
 
 Authentication rules:
 
@@ -365,25 +370,28 @@ What clavely protects against:
 
 - Accidental leakage of a secret value into model context, chat, logs, or command output.
 - Use of an `ask` secret without the user's consent, including requests coming from an agent or MCP client.
-- Confidentiality of the vault file if it is copied: local values are encrypted with XChaCha20-Poly1305 using a key held in the OS keyring.
+- Confidentiality of the vault file if it is copied: local values are encrypted with XChaCha20-Poly1305 under per-secret data keys; the master key in the OS keyring and API capability keys wrap those data keys for their respective holders.
+- Capability scoping for agents: a scoped `CLAVELY_API_KEY` can decrypt only local secrets whose data-key wrap is stored for that key, even if the agent can read `vault.db`.
 
 What clavely does not prevent:
 
 - A process that is allowed to run with a secret can exfiltrate it (for example by base64-encoding it, encoding it into a file, or reading `/proc/<pid>/environ` as the same user).
-- Someone with root access or access to your OS keyring can read the master key.
+- Any process holding a scoped API key can decrypt and exfiltrate exactly the local secrets granted to that key; a leaked token is a capability.
+- Someone with root access or access to your OS keyring can read the master key, and a reader of `vault.db` can see names, descriptions, folders, grants, and wrapped keys.
 - Short or unusual values can make redaction noisy; they are still replaced wherever they appear in captured output.
 
-Practical limits in v1:
+Practical limits in v0.2:
 
-- The OS keyring is required. Headless environments without a Secret Service (or equivalent) are not supported in v1, and there is no passphrase fallback.
+- Owner operations require the OS keyring. API-key holders (`list`, `run`, `mcp`) can work in headless containers without a Secret Service using a schema-v3 `vault.db` with wraps for that key.
 - `ask` secrets cannot be used without a terminal unless a grant exists or the policy is `auto`.
 - Owner commands require an interactive terminal for the owner password; only read operations and `run`/`mcp` support `CLAVELY_API_KEY`.
+- Legacy schema-v2 API keys cannot decrypt local secrets until rotated with `clavely key rotate NAME`.
 - Bitwarden resolution requires `BW_SESSION` and the `bw` CLI on every use.
 - MCP `run_command` buffers output until the command finishes.
 - There is no command to export a secret or to change storage mode after initialization; plan your backup and storage choice before storing values.
 - Losing the owner password does not lose stored values, but it blocks owner commands until the vault is restored from backup; there is no password reset without a backup.
 
-Back up the vault file and the master keyring entry together. A copied `vault.db` without the keyring entry is unreadable, and deleting the keyring entry permanently loses local secret values.
+Back up the vault file and the master keyring entry together. Without the keyring entry the owner cannot decrypt local values; only scoped API keys whose wraps are present in the vault can decrypt their granted local secrets. Deleting the keyring entry permanently loses owner access to local secret values.
 
 ## Command reference
 
@@ -402,7 +410,8 @@ Back up the vault file and the master keyring entry together. A copied `vault.db
 | `clavely key list [--json]` | List API key names and grants (no tokens or hashes). |
 | `clavely key grant NAME [--secret S]... [--folder F]...` | Add secret and folder grants. |
 | `clavely key revoke NAME [--secret S]... [--folder F]...` | Remove secret and folder grants. |
-| `clavely key delete NAME` | Delete an API key. |
+| `clavely key delete NAME` | Delete an API key and its wrapped secret keys. |
+| `clavely key rotate NAME` | Replace the token/keypair for an existing key, rebuild wraps for current grants, and print the new `clv_...` token once. |
 | `clavely skill` | Print the agent skill (`SKILL.md`) to stdout. |
 | `clavely mcp` | Run the MCP server over stdio. Requires `CLAVELY_API_KEY` or owner auth. |
 
@@ -427,8 +436,9 @@ Exit codes:
 | `this command requires owner access (unset CLAVELY_API_KEY)` | An owner command was run with `CLAVELY_API_KEY` set. Unset it in the interactive shell and retry. |
 | `invalid API key` | `CLAVELY_API_KEY` is malformed, unknown, or was deleted. Create a new key with `clavely key create` and update the environment. |
 | `unknown secret: NAME` with a key | The name is not granted to that key (or does not exist). Run `clavely list --json` with the same key and use a visible name. |
-| `master key missing from the key store` | The OS keyring entry (`clavely` / `master-key`) is missing or unavailable. Restore the keyring entry or re-initialize a new vault; stored local values cannot be decrypted without it. |
+| `master key missing from the key store` | The OS keyring entry (`clavely` / `master-key`) is missing or unavailable. Restore the keyring entry or re-initialize a new vault; owner commands cannot decrypt local values without it. Scoped API keys with schema-v3 wraps can still decrypt only their granted secrets. |
 | `system keyring error` | No usable OS keyring or a locked keyring. Unlock the keyring/Secret Service and retry. |
+| `API key has no wrap for NAME; rotate the key or sync grants` | The key predates schema v3 or its wrapped key was removed. Run `clavely key rotate NAME` as owner (or re-grant the secret) and update the stored token. |
 | `denied by user or no terminal available` / exit code 3 | An `ask` secret needs approval in a terminal, or the user denied it. Approve it, add a grant by running in a TTY with `remember`, or use `clavely approval NAME auto` when appropriate. |
 | `unknown secret: NAME` | The name is not in the vault. Run `clavely list --json` and use an existing name. |
 | `Bitwarden CLI 'bw' not found in PATH` | Install the Bitwarden CLI and ensure `bw` is on your `PATH`. |

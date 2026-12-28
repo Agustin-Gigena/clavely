@@ -23,8 +23,8 @@
 - **Values stay out of the model context.** Secrets are `{ name, value, description }`; agents can list only `name` and `description`. There is no command, tool, or flag that prints a value.
 - **Built for agent harnesses.** A small Rust CLI, a skill that teaches safe usage, and a two-tool stdio MCP server: `list_secrets` and `run_command`.
 - **Approval is the default.** `ask` secrets require confirmation on `/dev/tty`; a remembered grant is bound to the project root, secret name, and SHA-256 fingerprint of the exact command.
-- **Scoped access for agents.** Owner commands use an interactive owner password on `/dev/tty`; agents use `CLAVELY_API_KEY` keys limited to granted secrets or folder subtrees. Folder grants include descendants and future secrets. Child processes never see `CLAVELY_API_KEY`.
-- **Local-first, with live vault references.** Encrypt values locally with XChaCha20-Poly1305 and an OS keyring, or store a `bw:item[/field]` reference that resolves from Bitwarden on every run.
+- **Scoped access for agents, enforced with keys.** Each local secret is encrypted with its own random data key. Owner access unwraps that key with the OS keyring master key; each `CLAVELY_API_KEY` holds an X25519 capability keypair and receives only the secret keys granted to it, wrapped to its public key. A leaked or headless agent key can decrypt only its granted local secrets, without the master key or OS keyring. Folder grants include descendants and future secrets. Child processes never see `CLAVELY_API_KEY`.
+- **Local-first, with live vault references.** Encrypt values locally with XChaCha20-Poly1305 per-secret data keys, or store a `bw:item[/field]` reference that resolves from Bitwarden on every run.
 
 > To let a coding agent install the CLI, skill, and MCP server into its own harness, paste the prompt from [agent-install.md](agent-install.md).
 
@@ -67,14 +67,14 @@ clavely folders --json
 clavely list --folder work
 
 clavely key create agent-cursor --folder work --secret OPENAI_API_KEY
-# copy the printed clv_... token now; it is shown once and only its hash is stored
+# copy the printed clv_... token now; it is shown once and only its hash/public key are stored
 
 export CLAVELY_API_KEY='clv_...'
 clavely list --json        # only granted secrets, still { name, description }
 clavely run --with DEPLOY_TOKEN -- sh -c 'deploy-tool --token "$DEPLOY_TOKEN"'
 ```
 
-A folder grant covers secrets in that folder and all descendants, including secrets added later. Repeat `--folder` and `--secret` to accumulate grants. `clavely key list`, `key grant`, `key revoke`, and `key delete` manage keys and scopes. The CLI and MCP server strip `CLAVELY_API_KEY` from child processes, and `list --json` never returns values or tokens.
+A folder grant covers secrets in that folder and all descendants, including secrets added later. Repeat `--folder` and `--secret` to accumulate grants. `clavely key list`, `key grant`, `key revoke`, `key rotate`, and `key delete` manage keys and scopes. Each grant also reconciles the wrapped per-secret keys stored beside the vault: creating, granting, revoking, moving a secret between folders, or rotating a key updates which data keys that key can decrypt. The CLI and MCP server strip `CLAVELY_API_KEY` from child processes, and `list --json` never returns values or tokens.
 
 If you set `CLAVELY_API_KEY` for an agent, do not keep it in your own interactive shell when using owner commands; unset it or use the MCP server's `env` configuration instead.
 
@@ -151,13 +151,16 @@ There is no tool to read a value. Approval prompts go to `/dev/tty`; if no termi
 | `clavely key list [--json]` | List API key names and grants (no tokens or hashes). |
 | `clavely key grant NAME [--secret S]... [--folder F]...` | Add secret and folder grants to a key. |
 | `clavely key revoke NAME [--secret S]... [--folder F]...` | Remove secret and folder grants from a key. |
-| `clavely key delete NAME` | Delete an API key. |
+| `clavely key delete NAME` | Delete an API key and its wrapped secret keys. |
+| `clavely key rotate NAME` | Replace the token/keypair for an existing key, rebuild its wraps for current grants, and print the new `clv_...` token once. Use this for v2 keys after upgrade and for rotation. |
 | `clavely mcp` | Run the MCP server over stdio. Requires `CLAVELY_API_KEY` or owner auth. |
 | `clavely skill` | Print the agent skill (`SKILL.md`). |
 
 Exit codes: `0` success (or the child's exit code for `run`), `2` usage/config/auth/scope/I/O error, `3` denied by the user or no approval terminal available, `4` secret resolution failure (Bitwarden), `5` keyring/cipher/vault failure.
 
 Vaults created by v0.1 migrate automatically to schema v2 on first open. They have no owner password yet; the first command that needs owner authentication prompts you to create one (12+ chars on `/dev/tty`) and stores its Argon2id hash.
+
+Vaults created by v0.2 migrate to schema v3 on the first owner open with the master key: each local value is re-encrypted under its own random data key, wrapped by the master key. Legacy API keys created before schema v3 do not have a capability keypair; their grants remain visible, but local secrets cannot be decrypted until you run `clavely key rotate NAME` and update the stored token. Headless/Dev Container agents should use rotated `CLAVELY_API_KEY` values and can run with only `vault.db`, without the OS keyring.
 
 ## Approval
 
@@ -176,29 +179,34 @@ In scope:
 
 - Accidental leakage of a secret value into the model context, chat history, logs, or command output.
 - Use of a secret without the user's consent (approval flow).
-- Confidentiality at rest if the vault file is copied (values are encrypted).
+- Confidentiality at rest if the vault file is copied (values are encrypted under per-secret data keys).
+- Capability scoping for agents: an API key can decrypt only local secrets that have a data-key wrap for that key, even if the agent has read access to `vault.db`.
 
 Out of scope (documented, not prevented):
 
 - A determined agent can exfiltrate a value it is allowed to run with (for example base64-encoding it, sending it over the network, or reading `/proc/<pid>/environ` as the same user).
-- Root access or access to the OS keyring.
+- Root access or access to the OS keyring; any process holding a scoped API key can decrypt and exfiltrate exactly the local secrets granted to that key.
+- A determined agent can also inspect secret metadata (names, descriptions, folders, grants, wrapped keys) in `vault.db`.
 - Short or pathological values can make redaction noisy; they are still redacted.
 
 ### Cryptography
 
-- Master key: 32 random bytes stored in the OS keyring (`clavely` / `master-key`). There is no passphrase fallback in v1.
-- Values: XChaCha20-Poly1305 with a random 24-byte nonce and AAD `clavely:v1:<name>`, so a ciphertext cannot be moved to another secret name.
-- Blob format: `0x01 || nonce(24) || ciphertext+tag(16)`. The version byte allows a future envelope migration without touching the database.
+- Master key: 32 random bytes stored in the OS keyring (`clavely` / `master-key`), used to wrap each secret's data key for the owner. There is no passphrase fallback in v0.2.
+- Per-secret data key (DEK): 32 random bytes per local secret. Values are encrypted with XChaCha20-Poly1305 using the DEK, a random 24-byte nonce, and AAD `clavely:v1:<name>`, so a ciphertext cannot be moved to another secret name.
+- Owner wrap: DEK encrypted with XChaCha20-Poly1305 under the master key with AAD bound to the secret name (`clavely:wrap:v1:owner:<name>`).
+- API capability keys: `clv_` tokens contain a 32-byte X25519 private seed. The vault stores only the token's SHA-256 hash for lookup and the X25519 public key. To grant a secret to a key, the owner generates an ephemeral X25519 keypair, derives a wrap key with HKDF-SHA256 from the ECDH shared secret, and encrypts the DEK with XChaCha20-Poly1305 bound to key id, public key, and secret name. The API key holder unwraps only those wrapped DEKs; it never needs the master key.
+- Blob formats are versioned (`0x01 || nonce(24) || ciphertext+tag(16)` for values/owner wraps, and a versioned ephemeral-public + nonce + ciphertext envelope for API wraps) so envelopes can evolve without touching metadata.
 - Process memory holding secrets is zeroized where practical.
 
 ### Post-quantum note
 
-clavely uses only symmetric cryptography: there is no key exchange, no public key, and nothing that "harvest now, decrypt later" could target. A 256-bit key retains roughly 128 bits of security against Grover's algorithm, which is sufficient. Adding a KEM (ML-KEM/Kyber) would not improve this model; it would only be needed for future multi-device sync or secret sharing, which is why the ciphertext format is versioned. A hybrid X25519 + ML-KEM envelope can be introduced later without breaking existing vaults.
+Local value encryption is symmetric XChaCha20-Poly1305; a 256-bit key retains roughly 128 bits of security against Grover's algorithm. Granting keys to API capabilities uses X25519 ECDH, which is not post-quantum. That exchange is only needed when wrapping a per-secret DEK to a new API key; a hybrid X25519 + ML-KEM envelope can be introduced later behind a versioned wrap format without breaking existing vaults. Agents that need long-term harvest-resistant wrapping should keep vault access on the host or rotate agent keys.
 
 ## Limitations
 
 - `ask` secrets cannot be used without a terminal unless a grant exists or the policy is `auto`.
-- The OS keyring is required; headless environments without a Secret Service (or equivalent) are not supported in v1.
+- Owner operations (`init`, `set`, `move`, `key ...`, and owner-mode `run`/`mcp`) require the OS keyring to unwrap the master key. Headless environments without a Secret Service can still use `list`, `run`, and `mcp` with a scoped `CLAVELY_API_KEY` and a copied/mounted `vault.db` that already has schema v3 wraps for that key.
+- Legacy API keys from schema v2 have no capability keypair and cannot decrypt local secrets until rotated with `clavely key rotate NAME`.
 - Bitwarden resolution requires `BW_SESSION`; an expired session returns exit code 4 until the user unlocks the vault again.
 - MCP `run_command` buffers output until the command finishes (no streaming).
 - The npm package bundles prebuilt binaries for linux-x64, linux-arm64, darwin-x64, darwin-arm64, and win32-x64; other platforms can use a release tarball.

@@ -1,6 +1,6 @@
 use clavely::access::{
     api_key_hash, folder_matches, generate_api_key, hash_owner_password, normalize_folder,
-    validate_key_name, verify_owner_password, AccessError, MIN_OWNER_PASSWORD_LEN,
+    parse_api_key, validate_key_name, verify_owner_password, AccessError, MIN_OWNER_PASSWORD_LEN,
 };
 
 #[test]
@@ -63,11 +63,14 @@ fn folder_path_length_limits() {
 
 #[test]
 fn generated_api_keys_have_expected_format_and_hash() {
-    let (token, hash) = generate_api_key();
+    let generated = generate_api_key();
+    let token = &generated.token;
     assert!(token.starts_with("clv_"));
     assert_eq!(token.len(), 68);
-    assert_eq!(hash.len(), 32);
-    assert_eq!(api_key_hash(&token).unwrap(), hash);
+    assert_eq!(generated.hash.len(), 32);
+    assert_eq!(api_key_hash(token).unwrap(), generated.hash);
+    assert_eq!(generated.public_key.len(), 32);
+    assert_eq!(&*parse_api_key(token).unwrap(), &*generated.seed);
     assert!(matches!(
         api_key_hash("not-a-token"),
         Err(AccessError::InvalidApiKey)

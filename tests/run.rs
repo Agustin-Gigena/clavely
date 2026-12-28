@@ -1,7 +1,10 @@
 #![cfg(unix)]
 
+use clavely::access::generate_api_key;
+use clavely::app::sync_key_wraps;
 use clavely::approval::{Decision, Prompter};
-use clavely::crypto::Cipher;
+use clavely::crypto::{owner_wrap_context, Cipher};
+use clavely::providers::KeyMaterial;
 use clavely::run::{execute, CaptureSink, RunError, RunRequest, Sink};
 use clavely::vault::{Approval, NewSecret, SecretValue, Vault};
 use std::path::Path;
@@ -32,19 +35,35 @@ impl Prompter for FakePrompter {
     }
 }
 
-fn setup(approval: Approval) -> (Vault, Cipher, tempfile::TempDir) {
-    let dir = tempfile::tempdir().unwrap();
-    let vault = Vault::open_in_memory().unwrap();
-    let cipher = Cipher::generate();
-    let blob = cipher.encrypt("API_KEY", "s3cr3t-value").unwrap();
+fn add_local_secret(
+    vault: &Vault,
+    master: &Cipher,
+    name: &str,
+    description: &str,
+    approval: Approval,
+    value: &str,
+) {
+    let dek = Cipher::generate();
+    let blob = dek.encrypt(name, value).unwrap();
+    let owner_wrap = master
+        .wrap_key(&owner_wrap_context(name), &dek.key_bytes())
+        .unwrap();
     vault
         .upsert(&NewSecret {
-            name: "API_KEY".into(),
-            description: "demo".into(),
+            name: name.into(),
+            description: description.into(),
             approval,
             value: SecretValue::Local(blob),
         })
         .unwrap();
+    vault.set_secret_key(name, &owner_wrap).unwrap();
+}
+
+fn setup(approval: Approval) -> (Vault, Cipher, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Vault::open_in_memory().unwrap();
+    let cipher = Cipher::generate();
+    add_local_secret(&vault, &cipher, "API_KEY", "demo", approval, "s3cr3t-value");
     (vault, cipher, dir)
 }
 
@@ -58,11 +77,12 @@ fn run(
 ) -> (Result<i32, RunError>, CaptureSink) {
     let argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
     let names: Vec<String> = names.iter().map(|s| s.to_string()).collect();
+    let key = KeyMaterial::Owner(cipher);
     let mut sink = CaptureSink::default();
     let result = execute(
         RunRequest {
             vault,
-            cipher,
+            key: &key,
             prompter,
             project,
             argv: &argv,
@@ -266,10 +286,11 @@ fn stdio_sink_writes_without_panicking() {
     let argv = vec!["sh".to_string(), "-c".to_string(), "true".to_string()];
     let names = vec!["API_KEY".to_string()];
     let mut sink = clavely::run::StdioSink;
+    let key = KeyMaterial::Owner(&cipher);
     let result = execute(
         RunRequest {
             vault: &vault,
-            cipher: &cipher,
+            key: &key,
             prompter: &prompter,
             project: dir.path(),
             argv: &argv,
@@ -292,19 +313,26 @@ fn stdio_sink_writes_without_panicking() {
 fn scoped_key_checks_scope_before_resolving_values() {
     let (vault, cipher, dir) = setup(Approval::Auto);
     for name in ["IN_SCOPE", "OUT_OF_SCOPE"] {
-        vault
-            .upsert(&NewSecret {
-                name: name.into(),
-                description: String::new(),
-                approval: Approval::Auto,
-                value: SecretValue::Local(vec![0u8; 5]),
-            })
-            .unwrap();
+        add_local_secret(&vault, &cipher, name, "", Approval::Auto, "value");
     }
+    let generated = generate_api_key();
     vault
-        .key_create("bot", &[6u8; 32], &["IN_SCOPE".to_string()], &[])
+        .key_create(
+            "bot",
+            &generated.hash,
+            &generated.public_key,
+            &["IN_SCOPE".to_string()],
+            &[],
+        )
         .unwrap();
-    let key_id = vault.authenticate_api_key(&[6u8; 32]).unwrap().unwrap();
+    let key_id = vault
+        .authenticate_api_key(&generated.hash)
+        .unwrap()
+        .unwrap();
+    let key = KeyMaterial::Api {
+        key_id,
+        seed: &generated.seed,
+    };
     let prompter = FakePrompter::new(None);
     let names = vec!["IN_SCOPE".to_string(), "OUT_OF_SCOPE".to_string()];
     let argv = vec!["true".to_string()];
@@ -312,7 +340,7 @@ fn scoped_key_checks_scope_before_resolving_values() {
     let result = execute(
         RunRequest {
             vault: &vault,
-            cipher: &cipher,
+            key: &key,
             prompter: &prompter,
             project: dir.path(),
             argv: &argv,
@@ -333,18 +361,33 @@ fn scoped_key_checks_scope_before_resolving_values() {
 #[test]
 fn scoped_key_allows_only_its_scopes_and_propagates_to_child_env() {
     let (vault, cipher, dir) = setup(Approval::Auto);
+    add_local_secret(
+        &vault,
+        &cipher,
+        "OTHER_KEY",
+        "other",
+        Approval::Auto,
+        "other-value",
+    );
+    let generated = generate_api_key();
     vault
-        .upsert(&NewSecret {
-            name: "OTHER_KEY".into(),
-            description: "other".into(),
-            approval: Approval::Auto,
-            value: SecretValue::Local(cipher.encrypt("OTHER_KEY", "other-value").unwrap()),
-        })
+        .key_create(
+            "bot",
+            &generated.hash,
+            &generated.public_key,
+            &["API_KEY".to_string()],
+            &[],
+        )
         .unwrap();
-    vault
-        .key_create("bot", &[5u8; 32], &["API_KEY".to_string()], &[])
+    let key_id = vault
+        .authenticate_api_key(&generated.hash)
+        .unwrap()
         .unwrap();
-    let key_id = vault.authenticate_api_key(&[5u8; 32]).unwrap().unwrap();
+    sync_key_wraps(&vault, &cipher, key_id, &generated.public_key).unwrap();
+    let key = KeyMaterial::Api {
+        key_id,
+        seed: &generated.seed,
+    };
     let prompter = FakePrompter::new(None);
     let argv = vec![
         "sh".to_string(),
@@ -356,7 +399,7 @@ fn scoped_key_allows_only_its_scopes_and_propagates_to_child_env() {
     let result = execute(
         RunRequest {
             vault: &vault,
-            cipher: &cipher,
+            key: &key,
             prompter: &prompter,
             project: dir.path(),
             argv: &argv,
@@ -376,7 +419,7 @@ fn scoped_key_allows_only_its_scopes_and_propagates_to_child_env() {
     let denied = execute(
         RunRequest {
             vault: &vault,
-            cipher: &cipher,
+            key: &key,
             prompter: &prompter,
             project: dir.path(),
             argv: &["true".to_string()],

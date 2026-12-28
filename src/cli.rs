@@ -3,12 +3,13 @@ use std::io::{IsTerminal, Read};
 use zeroize::Zeroizing;
 
 use crate::access::{self, AccessError};
-use crate::app::{self, App, AppError};
+use crate::app::{self, sync_key_wraps, sync_secret_wraps, App, AppError};
 use crate::approval::{self, TtyPrompter};
+use crate::crypto::{owner_wrap_context, Cipher};
 use crate::keystore;
-use crate::providers;
+use crate::providers::{self, KeyMaterial};
 use crate::run::{self, StdioSink};
-use crate::vault::{self, Approval, NewSecret, SecretValue, Settings, Source};
+use crate::vault::{self, Approval, NewSecret, SecretValue, Settings, Source, Vault};
 
 #[derive(Debug)]
 pub struct CliError {
@@ -143,6 +144,9 @@ enum KeyCommands {
     Delete {
         name: String,
     },
+    Rotate {
+        name: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -229,6 +233,7 @@ pub fn run<I: IntoIterator<Item = String>>(args: I) -> Result<i32, CliError> {
                 folders,
             } => cmd_key_revoke(&name, &secrets, &folders),
             KeyCommands::Delete { name } => cmd_key_delete(&name),
+            KeyCommands::Rotate { name } => cmd_key_rotate(&name),
         },
     }
 }
@@ -239,9 +244,22 @@ fn open_app() -> Result<App, CliError> {
     App::open(&home, store.as_ref()).map_err(map_app_error)
 }
 
+fn open_vault() -> Result<Vault, CliError> {
+    let home = app::home_dir();
+    let db = app::db_path(&home);
+    if !db.exists() {
+        return Err(map_app_error(AppError::NotInitialized));
+    }
+    Vault::open(&db).map_err(map_vault_error)
+}
+
 fn map_app_error(err: AppError) -> CliError {
     let code = match &err {
-        AppError::KeyStore(_) | AppError::Vault(_) => 5,
+        AppError::KeyStore(_)
+        | AppError::Vault(_)
+        | AppError::Crypto(_)
+        | AppError::MissingSecretKey(_)
+        | AppError::InvalidPublicKey => 5,
         _ => 2,
     };
     CliError::new(code, err.to_string())
@@ -404,7 +422,7 @@ fn cmd_set(
     vault::validate_secret_name(name)
         .map_err(|_| CliError::new(2, format!("invalid secret name: {name}")))?;
     let app = open_app()?;
-    require_owner(&app)?;
+    require_owner(&app.vault)?;
     let folder = match folder {
         Some(path) => Some(
             access::normalize_folder(&path)
@@ -414,6 +432,10 @@ fn cmd_set(
     };
     let settings = app.vault.settings().map_err(map_vault_error)?;
     let existing = app.vault.get(name).map_err(map_vault_error)?;
+    let target_folder = folder
+        .clone()
+        .or_else(|| existing.as_ref().map(|s| s.folder.clone()))
+        .unwrap_or_default();
     let description = description
         .or_else(|| existing.as_ref().map(|s| s.description.clone()))
         .unwrap_or_default();
@@ -421,6 +443,7 @@ fn cmd_set(
         .map(Into::into)
         .or_else(|| existing.as_ref().map(|s| s.approval))
         .unwrap_or(settings.default_approval);
+    let mut owner_wrap = None;
     let value = if let Some(raw_ref) = from_bw {
         if !settings.bitwarden_enabled {
             return Err(CliError::new(2, "Bitwarden is disabled for this vault"));
@@ -434,10 +457,16 @@ fn cmd_set(
             return Err(CliError::new(2, "local storage is disabled for this vault"));
         }
         let value = read_secret_value(name)?;
-        let blob = app
-            .cipher
+        let dek = Cipher::generate();
+        let dek_bytes = dek.key_bytes();
+        let blob = dek
             .encrypt(name, &value)
             .map_err(|e| CliError::new(5, e.to_string()))?;
+        let wrap = app
+            .cipher
+            .wrap_key(&owner_wrap_context(name), &dek_bytes)
+            .map_err(|e| CliError::new(5, e.to_string()))?;
+        owner_wrap = Some(wrap);
         SecretValue::Local(blob)
     } else {
         return Err(CliError::new(
@@ -458,20 +487,26 @@ fn cmd_set(
             .set_folder(name, &folder)
             .map_err(map_vault_error)?;
     }
+    if let Some(owner_wrap) = owner_wrap {
+        app.vault
+            .set_secret_key(name, &owner_wrap)
+            .map_err(map_vault_error)?;
+        sync_secret_wraps(&app.vault, &app.cipher, name, &target_folder).map_err(map_app_error)?;
+    } else {
+        app.vault.clear_secret_key(name).map_err(map_vault_error)?;
+    }
     println!("stored {name}");
     Ok(0)
 }
 
 fn cmd_list(json: bool, folder: Option<String>) -> Result<i32, CliError> {
-    let app = open_app()?;
-    let mode = access::access_auth(&app.vault).map_err(map_access_error)?;
+    let vault = open_vault()?;
+    let mode = access::access_auth(&vault).map_err(map_access_error)?;
     let secrets = match mode {
-        access::AuthMode::Owner => app
-            .vault
+        access::AuthMode::Owner => vault
             .list_owner_folder(folder.as_deref())
             .map_err(map_vault_error)?,
-        access::AuthMode::Key(key_id) => app
-            .vault
+        access::AuthMode::Key(key_id) => vault
             .list_for_key(key_id, folder.as_deref())
             .map_err(map_vault_error)?,
     };
@@ -493,23 +528,33 @@ fn cmd_list(json: bool, folder: Option<String>) -> Result<i32, CliError> {
 }
 
 fn cmd_move(name: &str, path: &str) -> Result<i32, CliError> {
+    let normalized =
+        access::normalize_folder(path).map_err(|_| CliError::new(2, "folder path is invalid"))?;
     let app = open_app()?;
-    require_owner(&app)?;
-    if !app.vault.set_folder(name, path).map_err(map_vault_error)? {
+    require_owner(&app.vault)?;
+    if !app
+        .vault
+        .set_folder(name, &normalized)
+        .map_err(map_vault_error)?
+    {
         return Err(CliError::new(2, format!("no such secret: {name}")));
     }
-    let display = access::normalize_folder(path).unwrap_or_else(|_| path.to_string());
+    sync_secret_wraps(&app.vault, &app.cipher, name, &normalized).map_err(map_app_error)?;
     println!(
         "moved {name} to {}",
-        if display.is_empty() { "/" } else { &display }
+        if normalized.is_empty() {
+            "/"
+        } else {
+            &normalized
+        }
     );
     Ok(0)
 }
 
 fn cmd_folders(json: bool) -> Result<i32, CliError> {
-    let app = open_app()?;
-    require_owner(&app)?;
-    let folders = app.vault.folders().map_err(map_vault_error)?;
+    let vault = open_vault()?;
+    require_owner(&vault)?;
+    let folders = vault.folders().map_err(map_vault_error)?;
     if json {
         println!(
             "{}",
@@ -529,13 +574,9 @@ fn cmd_folders(json: bool) -> Result<i32, CliError> {
 }
 
 fn cmd_approval(name: &str, policy: Approval) -> Result<i32, CliError> {
-    let app = open_app()?;
-    require_owner(&app)?;
-    if !app
-        .vault
-        .set_approval(name, policy)
-        .map_err(map_vault_error)?
-    {
+    let vault = open_vault()?;
+    require_owner(&vault)?;
+    if !vault.set_approval(name, policy).map_err(map_vault_error)? {
         return Err(CliError::new(2, format!("no such secret: {name}")));
     }
     println!("updated {name}");
@@ -543,9 +584,9 @@ fn cmd_approval(name: &str, policy: Approval) -> Result<i32, CliError> {
 }
 
 fn cmd_rm(name: &str) -> Result<i32, CliError> {
-    let app = open_app()?;
-    require_owner(&app)?;
-    if !app.vault.remove(name).map_err(map_vault_error)? {
+    let vault = open_vault()?;
+    require_owner(&vault)?;
+    if !vault.remove(name).map_err(map_vault_error)? {
         return Err(CliError::new(2, format!("no such secret: {name}")));
     }
     println!("removed {name}");
@@ -553,52 +594,104 @@ fn cmd_rm(name: &str) -> Result<i32, CliError> {
 }
 
 fn cmd_run(with: &[String], command: &[String]) -> Result<i32, CliError> {
-    let app = open_app()?;
+    let vault = open_vault()?;
+    let mode = access::access_auth(&vault).map_err(map_access_error)?;
     let cwd = std::env::current_dir().map_err(|e| CliError::new(2, e.to_string()))?;
     let project = approval::project_root(&cwd);
     let prompter = TtyPrompter;
     let mut sink = StdioSink;
-    let mode = access::access_auth(&app.vault).map_err(map_access_error)?;
-    let key_id = match mode {
-        access::AuthMode::Owner => None,
-        access::AuthMode::Key(id) => Some(id),
-    };
+    match mode {
+        access::AuthMode::Owner => {
+            let app = open_app()?;
+            let key = KeyMaterial::Owner(&app.cipher);
+            execute_run(
+                &app.vault, &key, None, &prompter, &project, with, command, &mut sink,
+            )
+        }
+        access::AuthMode::Key(key_id) => {
+            if vault.schema_version().map_err(map_vault_error)? < 3 {
+                return Err(CliError::new(
+                    5,
+                    "vault requires owner migration; run an owner command with the master key first",
+                ));
+            }
+            let token = std::env::var(access::API_KEY_ENV)
+                .map_err(|_| CliError::new(2, "invalid API key"))?;
+            let seed = access::parse_api_key(&token).map_err(map_access_error)?;
+            let key = KeyMaterial::Api {
+                key_id,
+                seed: &seed,
+            };
+            execute_run(
+                &vault,
+                &key,
+                Some(key_id),
+                &prompter,
+                &project,
+                with,
+                command,
+                &mut sink,
+            )
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_run(
+    vault: &Vault,
+    key: &KeyMaterial<'_>,
+    key_id: Option<i64>,
+    prompter: &dyn approval::Prompter,
+    project: &std::path::Path,
+    with: &[String],
+    command: &[String],
+    sink: &mut StdioSink,
+) -> Result<i32, CliError> {
     let result = run::execute(
         run::RunRequest {
-            vault: &app.vault,
-            cipher: &app.cipher,
-            prompter: &prompter,
-            project: &project,
+            vault,
+            key,
+            prompter,
+            project,
             argv: command,
             secret_names: with,
             stdin: std::process::Stdio::inherit(),
             key_id,
         },
-        &mut sink,
+        sink,
     );
     result.map_err(|e| CliError::new(e.exit_code(), e.to_string()))
 }
 
-fn require_owner(app: &App) -> Result<(), CliError> {
-    access::owner_auth(&app.vault).map_err(map_access_error)
+fn require_owner(vault: &Vault) -> Result<(), CliError> {
+    access::owner_auth(vault).map_err(map_access_error)
 }
 
 fn cmd_key_create(name: &str, secrets: &[String], folders: &[String]) -> Result<i32, CliError> {
     let app = open_app()?;
-    require_owner(&app)?;
-    let (token, hash) = access::generate_api_key();
-    app.vault
-        .key_create(name, &hash, secrets, folders)
+    require_owner(&app.vault)?;
+    let generated = access::generate_api_key();
+    let key_id = app
+        .vault
+        .key_create(
+            name,
+            &generated.hash,
+            &generated.public_key,
+            secrets,
+            folders,
+        )
         .map_err(map_vault_error)?;
-    println!("{token}");
+    sync_key_wraps(&app.vault, &app.cipher, key_id, &generated.public_key)
+        .map_err(map_app_error)?;
+    println!("{}", generated.token);
     eprintln!("clavely: save this API key now; it will not be shown again");
     Ok(0)
 }
 
 fn cmd_key_list(json: bool) -> Result<i32, CliError> {
-    let app = open_app()?;
-    require_owner(&app)?;
-    let keys = app.vault.key_list().map_err(map_vault_error)?;
+    let vault = open_vault()?;
+    require_owner(&vault)?;
+    let keys = vault.key_list().map_err(map_vault_error)?;
     if json {
         println!(
             "{}",
@@ -632,39 +725,86 @@ fn cmd_key_list(json: bool) -> Result<i32, CliError> {
     Ok(0)
 }
 
+fn key_public_key_for_sync(name: &str, public_key: Option<Vec<u8>>) -> Result<[u8; 32], CliError> {
+    match public_key {
+        Some(bytes) => bytes.try_into().map_err(|_| {
+            CliError::new(5, format!("invalid public key stored for API key: {name}"))
+        }),
+        None => Err(CliError::new(
+            5,
+            format!("API key {name} has no capability public key; run `clavely key rotate {name}` first"),
+        )),
+    }
+}
+
 fn cmd_key_grant(name: &str, secrets: &[String], folders: &[String]) -> Result<i32, CliError> {
     let app = open_app()?;
-    require_owner(&app)?;
+    require_owner(&app.vault)?;
+    let (key_id, public_key) = app
+        .vault
+        .key_id_and_public_key(name)
+        .map_err(map_vault_error)?;
+    let public_key = key_public_key_for_sync(name, public_key)?;
     app.vault
         .key_grant(name, secrets, folders)
         .map_err(map_vault_error)?;
+    sync_key_wraps(&app.vault, &app.cipher, key_id, &public_key).map_err(map_app_error)?;
     println!("updated {name}");
     Ok(0)
 }
 
 fn cmd_key_revoke(name: &str, secrets: &[String], folders: &[String]) -> Result<i32, CliError> {
     let app = open_app()?;
-    require_owner(&app)?;
+    require_owner(&app.vault)?;
+    let (key_id, public_key) = app
+        .vault
+        .key_id_and_public_key(name)
+        .map_err(map_vault_error)?;
     app.vault
         .key_revoke(name, secrets, folders)
         .map_err(map_vault_error)?;
+    if let Some(public_key) = public_key {
+        let public_key: [u8; 32] = public_key.try_into().map_err(|_| {
+            CliError::new(5, format!("invalid public key stored for API key: {name}"))
+        })?;
+        sync_key_wraps(&app.vault, &app.cipher, key_id, &public_key).map_err(map_app_error)?;
+    } else {
+        app.vault
+            .delete_key_wraps_for_key(key_id)
+            .map_err(map_vault_error)?;
+    }
     println!("updated {name}");
     Ok(0)
 }
 
 fn cmd_key_delete(name: &str) -> Result<i32, CliError> {
-    let app = open_app()?;
-    require_owner(&app)?;
-    if !app.vault.key_delete(name).map_err(map_vault_error)? {
+    let vault = open_vault()?;
+    require_owner(&vault)?;
+    if !vault.key_delete(name).map_err(map_vault_error)? {
         return Err(CliError::new(2, format!("no such key: {name}")));
     }
     println!("deleted {name}");
     Ok(0)
 }
 
-fn cmd_owner_passwd() -> Result<i32, CliError> {
+fn cmd_key_rotate(name: &str) -> Result<i32, CliError> {
     let app = open_app()?;
-    access::change_owner_password(&app.vault).map_err(map_access_error)?;
+    require_owner(&app.vault)?;
+    let generated = access::generate_api_key();
+    let key_id = app
+        .vault
+        .key_rotate(name, &generated.hash, &generated.public_key)
+        .map_err(map_vault_error)?;
+    sync_key_wraps(&app.vault, &app.cipher, key_id, &generated.public_key)
+        .map_err(map_app_error)?;
+    println!("{}", generated.token);
+    eprintln!("clavely: save this API key now; it will not be shown again");
+    Ok(0)
+}
+
+fn cmd_owner_passwd() -> Result<i32, CliError> {
+    let vault = open_vault()?;
+    access::change_owner_password(&vault).map_err(map_access_error)?;
     println!("owner password updated");
     Ok(0)
 }

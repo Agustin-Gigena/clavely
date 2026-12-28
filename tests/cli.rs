@@ -140,7 +140,7 @@ fn full_local_flow_redacts_and_lists_only_two_fields() {
 }
 
 #[test]
-fn list_with_missing_master_key_exits_5() {
+fn list_without_master_key_works_but_owner_run_fails() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
     let out = run_cli(
@@ -149,12 +149,21 @@ fn list_with_missing_master_key_exits_5() {
         None,
     );
     assert!(out.status.success(), "init failed: {}", stderr(&out));
+    let out = run_cli(home, &["set", "API_KEY"], Some(b"secret"));
+    assert!(out.status.success(), "set failed: {}", stderr(&out));
     std::fs::remove_file(home.join("master.key")).unwrap();
 
     let out = run_cli(home, &["list"], None);
+    assert!(out.status.success(), "list failed: {}", stderr(&out));
+    assert!(home.join("vault.db").exists());
+
+    let out = run_cli(
+        home,
+        &["run", "--with", "API_KEY", "--", "sh", "-c", "true"],
+        None,
+    );
     assert_eq!(out.status.code(), Some(5));
     assert!(stderr(&out).contains("master key"));
-    assert!(home.join("vault.db").exists());
 }
 
 #[test]
@@ -770,4 +779,65 @@ fn run_child_does_not_inherit_api_key_env() {
     );
     assert!(out.status.success(), "run failed: {}", stderr(&out));
     assert_eq!(String::from_utf8(out.stdout).unwrap(), "missing");
+}
+
+#[test]
+fn key_rotate_replaces_token_and_rebuilds_capability_wraps() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    assert!(run_cli(
+        home,
+        &["init", "--storage", "local", "--default-approval", "auto"],
+        None
+    )
+    .status
+    .success());
+    assert!(run_cli(home, &["set", "API_KEY"], Some(b"value"))
+        .status
+        .success());
+    let created = run_cli(home, &["key", "create", "bot", "--secret", "API_KEY"], None);
+    assert!(created.status.success(), "{}", stderr(&created));
+    let old_token = String::from_utf8(created.stdout)
+        .unwrap()
+        .trim()
+        .to_string();
+
+    let rotated = run_cli(home, &["key", "rotate", "bot"], None);
+    assert!(
+        rotated.status.success(),
+        "rotate failed: {}",
+        stderr(&rotated)
+    );
+    let new_token = String::from_utf8(rotated.stdout)
+        .unwrap()
+        .trim()
+        .to_string();
+    assert_ne!(old_token, new_token);
+    assert!(new_token.starts_with("clv_"));
+
+    let old = run_cli_env(
+        home,
+        &["list", "--json"],
+        None,
+        &[("CLAVELY_API_KEY", old_token.as_str())],
+    );
+    assert_eq!(old.status.code(), Some(2));
+    assert!(stderr(&old).contains("invalid API key"));
+
+    let out = run_cli_env(
+        home,
+        &[
+            "run",
+            "--with",
+            "API_KEY",
+            "--",
+            "sh",
+            "-c",
+            "printf %s \"$API_KEY\"",
+        ],
+        None,
+        &[("CLAVELY_API_KEY", new_token.as_str())],
+    );
+    assert!(out.status.success(), "run failed: {}", stderr(&out));
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "[redacted:API_KEY]");
 }

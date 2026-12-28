@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
 use crate::access;
+use crate::crypto::{owner_wrap_context, Cipher};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -218,7 +219,19 @@ impl Vault {
                id INTEGER PRIMARY KEY,
                name TEXT NOT NULL UNIQUE,
                token_hash BLOB NOT NULL UNIQUE,
+               public_key BLOB,
                created_at INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS secret_keys (
+               secret_name TEXT PRIMARY KEY REFERENCES secrets(name) ON DELETE CASCADE,
+               owner_wrap BLOB NOT NULL,
+               created_at INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS api_key_secret_wraps (
+               key_id INTEGER NOT NULL REFERENCES api_keys(id) ON DELETE CASCADE,
+               secret_name TEXT NOT NULL REFERENCES secrets(name) ON DELETE CASCADE,
+               wrap BLOB NOT NULL,
+               PRIMARY KEY (key_id, secret_name)
              );
              CREATE TABLE IF NOT EXISTS api_key_secret_grants (
                key_id INTEGER NOT NULL REFERENCES api_keys(id) ON DELETE CASCADE,
@@ -251,12 +264,254 @@ impl Vault {
             self.conn
                 .execute_batch("ALTER TABLE secrets ADD COLUMN folder TEXT NOT NULL DEFAULT '';")?;
         }
+        let mut has_public_key = false;
+        {
+            let mut stmt = self.conn.prepare("PRAGMA table_info(api_keys)")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            for name in rows {
+                if name? == "public_key" {
+                    has_public_key = true;
+                }
+            }
+        }
+        if !has_public_key {
+            self.conn
+                .execute_batch("ALTER TABLE api_keys ADD COLUMN public_key BLOB;")?;
+        }
+        match self.schema_version_opt()? {
+            None => {
+                self.conn.execute(
+                    "INSERT INTO settings (key, value) VALUES ('schema_version', '3')",
+                    [],
+                )?;
+            }
+            Some(version) if version < 2 => {
+                self.conn.execute(
+                    "UPDATE settings SET value = '2' WHERE key = 'schema_version'",
+                    [],
+                )?;
+            }
+            Some(_) => {}
+        }
+        Ok(())
+    }
+
+    fn schema_version_opt(&self) -> Result<Option<i64>, VaultError> {
+        let raw: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'schema_version'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match raw {
+            None => Ok(None),
+            Some(value) => value
+                .parse::<i64>()
+                .map(Some)
+                .map_err(|_| VaultError::Corrupt),
+        }
+    }
+
+    pub fn schema_version(&self) -> Result<i64, VaultError> {
+        Ok(self.schema_version_opt()?.unwrap_or(2))
+    }
+
+    pub fn migrate_encryption(&self, master: &Cipher) -> Result<(), VaultError> {
+        if self.schema_version()? >= 3 {
+            return Ok(());
+        }
+        let pending: Vec<(String, Vec<u8>)> = {
+            let mut stmt = self.conn.prepare(
+                "SELECT s.name, s.value_enc FROM secrets s
+                 WHERE s.source = 'local' AND s.value_enc IS NOT NULL
+                   AND NOT EXISTS (SELECT 1 FROM secret_keys k WHERE k.secret_name = s.name)",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        let mut migrated = Vec::with_capacity(pending.len());
+        for (name, old_blob) in pending {
+            let value = master
+                .decrypt(&name, &old_blob)
+                .map_err(|_| VaultError::Corrupt)?;
+            let dek_cipher = Cipher::generate();
+            let dek = dek_cipher.key_bytes();
+            let new_blob = dek_cipher
+                .encrypt(&name, &value)
+                .map_err(|_| VaultError::Corrupt)?;
+            let owner_wrap = master
+                .wrap_key(&owner_wrap_context(&name), &dek)
+                .map_err(|_| VaultError::Corrupt)?;
+            migrated.push((name, new_blob, owner_wrap));
+        }
+        self.with_write_tx(|conn| {
+            for (name, new_blob, owner_wrap) in migrated {
+                conn.execute(
+                    "UPDATE secrets SET value_enc = ?2 WHERE name = ?1",
+                    params![name, new_blob],
+                )?;
+                conn.execute(
+                    "INSERT INTO secret_keys (secret_name, owner_wrap, created_at)
+                     VALUES (?1, ?2, ?3)
+                     ON CONFLICT(secret_name) DO UPDATE SET owner_wrap = excluded.owner_wrap",
+                    params![name, owner_wrap, now_epoch()],
+                )?;
+            }
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('schema_version', '3')
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn owner_wrap(&self, name: &str) -> Result<Option<Vec<u8>>, VaultError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT owner_wrap FROM secret_keys WHERE secret_name = ?1",
+                params![name],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn set_secret_key(&self, name: &str, owner_wrap: &[u8]) -> Result<(), VaultError> {
+        self.with_write_tx(|conn| {
+            conn.execute(
+                "DELETE FROM api_key_secret_wraps WHERE secret_name = ?1",
+                params![name],
+            )?;
+            conn.execute(
+                "INSERT INTO secret_keys (secret_name, owner_wrap, created_at)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(secret_name) DO UPDATE SET owner_wrap = excluded.owner_wrap",
+                params![name, owner_wrap, now_epoch()],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn clear_secret_key(&self, name: &str) -> Result<(), VaultError> {
+        self.with_write_tx(|conn| {
+            conn.execute(
+                "DELETE FROM api_key_secret_wraps WHERE secret_name = ?1",
+                params![name],
+            )?;
+            conn.execute(
+                "DELETE FROM secret_keys WHERE secret_name = ?1",
+                params![name],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn set_key_wrap(
+        &self,
+        key_id: i64,
+        secret_name: &str,
+        wrap: &[u8],
+    ) -> Result<(), VaultError> {
         self.conn.execute(
-            "INSERT INTO settings (key, value) VALUES ('schema_version', '2')
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [],
+            "INSERT INTO api_key_secret_wraps (key_id, secret_name, wrap)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(key_id, secret_name) DO UPDATE SET wrap = excluded.wrap",
+            params![key_id, secret_name, wrap],
         )?;
         Ok(())
+    }
+
+    pub fn key_wrap(&self, key_id: i64, secret_name: &str) -> Result<Option<Vec<u8>>, VaultError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT wrap FROM api_key_secret_wraps WHERE key_id = ?1 AND secret_name = ?2",
+                params![key_id, secret_name],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn delete_key_wrap(&self, key_id: i64, secret_name: &str) -> Result<(), VaultError> {
+        self.conn.execute(
+            "DELETE FROM api_key_secret_wraps WHERE key_id = ?1 AND secret_name = ?2",
+            params![key_id, secret_name],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_key_wraps_for_key(&self, key_id: i64) -> Result<(), VaultError> {
+        self.conn.execute(
+            "DELETE FROM api_key_secret_wraps WHERE key_id = ?1",
+            params![key_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_key_wraps_for_secret(&self, secret_name: &str) -> Result<(), VaultError> {
+        self.conn.execute(
+            "DELETE FROM api_key_secret_wraps WHERE secret_name = ?1",
+            params![secret_name],
+        )?;
+        Ok(())
+    }
+
+    pub fn key_wraps_for_key(&self, key_id: i64) -> Result<Vec<(String, Vec<u8>)>, VaultError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT secret_name, wrap FROM api_key_secret_wraps WHERE key_id = ?1 ORDER BY secret_name ASC",
+        )?;
+        let rows = stmt.query_map(params![key_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn key_public_key(&self, key_id: i64) -> Result<Option<Vec<u8>>, VaultError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT public_key FROM api_keys WHERE id = ?1",
+                params![key_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    pub fn key_id_and_public_key(&self, name: &str) -> Result<(i64, Option<Vec<u8>>), VaultError> {
+        self.conn
+            .query_row(
+                "SELECT id, public_key FROM api_keys WHERE name = ?1",
+                params![name],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or_else(|| VaultError::KeyNotFound(name.to_string()))
+    }
+
+    pub fn key_targets(&self) -> Result<Vec<(i64, Vec<u8>)>, VaultError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, public_key FROM api_keys WHERE public_key IS NOT NULL ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn local_secrets(&self) -> Result<Vec<(String, String)>, VaultError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT name, folder FROM secrets WHERE source = 'local' ORDER BY name ASC")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     fn with_write_tx<T>(
@@ -629,9 +884,10 @@ impl Vault {
         &self,
         name: &str,
         token_hash: &[u8],
+        public_key: &[u8],
         secrets: &[String],
         folders: &[String],
-    ) -> Result<(), VaultError> {
+    ) -> Result<i64, VaultError> {
         access::validate_key_name(name).map_err(|_| VaultError::InvalidKeyName)?;
         if secrets.is_empty() && folders.is_empty() {
             return Err(VaultError::EmptyScopes);
@@ -649,8 +905,8 @@ impl Vault {
                 return Err(VaultError::KeyExists(name.to_string()));
             }
             conn.execute(
-                "INSERT INTO api_keys (name, token_hash, created_at) VALUES (?1, ?2, ?3)",
-                params![name, token_hash, now_epoch()],
+                "INSERT INTO api_keys (name, token_hash, public_key, created_at) VALUES (?1, ?2, ?3, ?4)",
+                params![name, token_hash, public_key, now_epoch()],
             )?;
             let id = conn.last_insert_rowid();
             for secret in &secrets {
@@ -667,7 +923,34 @@ impl Vault {
                     params![id, folder],
                 )?;
             }
-            Ok(())
+            Ok(id)
+        })
+    }
+
+    pub fn key_rotate(
+        &self,
+        name: &str,
+        token_hash: &[u8],
+        public_key: &[u8],
+    ) -> Result<i64, VaultError> {
+        self.with_write_tx(|conn| {
+            let id: i64 = conn
+                .query_row(
+                    "SELECT id FROM api_keys WHERE name = ?1",
+                    params![name],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or_else(|| VaultError::KeyNotFound(name.to_string()))?;
+            conn.execute(
+                "UPDATE api_keys SET token_hash = ?2, public_key = ?3 WHERE id = ?1",
+                params![id, token_hash, public_key],
+            )?;
+            conn.execute(
+                "DELETE FROM api_key_secret_wraps WHERE key_id = ?1",
+                params![id],
+            )?;
+            Ok(id)
         })
     }
 

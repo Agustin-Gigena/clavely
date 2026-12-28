@@ -4,11 +4,13 @@ use rmcp::{
     schemars, tool, tool_handler, tool_router, ErrorData as McpError, ServerHandler, ServiceExt,
 };
 use serde::Deserialize;
+use zeroize::Zeroizing;
 
 use crate::access::{self, API_KEY_ENV};
 use crate::app::{self, App, AppError};
 use crate::approval::{self, TtyPrompter};
 use crate::keystore;
+use crate::providers::KeyMaterial;
 use crate::run::{self, CaptureSink};
 use crate::vault::Vault;
 
@@ -23,7 +25,11 @@ struct RunCommandParams {
 #[derive(Clone)]
 enum ServerAuth {
     Owner,
-    Key(Vec<u8>),
+    Key {
+        id: i64,
+        hash: Vec<u8>,
+        seed: Zeroizing<[u8; 32]>,
+    },
 }
 
 #[derive(Clone)]
@@ -76,10 +82,11 @@ fn list_secrets_impl(auth: &ServerAuth) -> Result<String, String> {
     let vault = open_vault(&home)?;
     let secrets = match auth {
         ServerAuth::Owner => vault.list().map_err(|e| format!("clavely: {e}"))?,
-        ServerAuth::Key(hash) => {
+        ServerAuth::Key { id, hash, .. } => {
             let id = vault
                 .authenticate_api_key(hash)
                 .map_err(|e| format!("clavely: {e}"))?
+                .filter(|found| found == id)
                 .ok_or_else(|| "clavely: invalid API key".to_string())?;
             vault
                 .list_for_key(id, None)
@@ -95,29 +102,50 @@ fn run_command_impl(
     secrets: &[String],
 ) -> Result<String, String> {
     let home = app::home_dir();
-    let store = keystore::default_keystore(&home);
-    let app = App::open(&home, store.as_ref()).map_err(|e| format!("clavely: {e}"))?;
-    let key_id = match auth {
-        ServerAuth::Owner => None,
-        ServerAuth::Key(hash) => Some(
-            app.vault
-                .authenticate_api_key(hash)
-                .map_err(|e| format!("clavely: {e}"))?
-                .ok_or_else(|| "clavely: invalid API key".to_string())?,
-        ),
-    };
+    let vault = open_vault(&home)?;
     let cwd = std::env::current_dir().map_err(|e| format!("clavely: {e}"))?;
     let project = approval::project_root(&cwd);
     let prompter = TtyPrompter;
     let argv = shell_argv(command);
+    match auth {
+        ServerAuth::Owner => {
+            let store = keystore::default_keystore(&home);
+            let app = App::open(&home, store.as_ref()).map_err(|e| format!("clavely: {e}"))?;
+            let key = KeyMaterial::Owner(&app.cipher);
+            execute_command(&app.vault, &key, None, &prompter, &project, &argv, secrets)
+        }
+        ServerAuth::Key { id, seed, .. } => {
+            if vault
+                .schema_version()
+                .map_err(|e| format!("clavely: {e}"))?
+                < 3
+            {
+                return Err("clavely: vault requires owner migration; run an owner command with the master key first".to_string());
+            }
+            let key = KeyMaterial::Api { key_id: *id, seed };
+            execute_command(&vault, &key, Some(*id), &prompter, &project, &argv, secrets)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_command(
+    vault: &Vault,
+    key: &KeyMaterial<'_>,
+    key_id: Option<i64>,
+    prompter: &dyn approval::Prompter,
+    project: &std::path::Path,
+    argv: &[String],
+    secrets: &[String],
+) -> Result<String, String> {
     let mut sink = CaptureSink::default();
     let exit_code = run::execute(
         run::RunRequest {
-            vault: &app.vault,
-            cipher: &app.cipher,
-            prompter: &prompter,
-            project: &project,
-            argv: &argv,
+            vault,
+            key,
+            prompter,
+            project,
+            argv,
             secret_names: secrets,
             stdin: std::process::Stdio::null(),
             key_id,
@@ -178,7 +206,11 @@ impl std::error::Error for StartupError {}
 
 fn app_startup_error(err: AppError) -> StartupError {
     let code = match &err {
-        AppError::KeyStore(_) | AppError::Vault(_) => 5,
+        AppError::KeyStore(_)
+        | AppError::Vault(_)
+        | AppError::Crypto(_)
+        | AppError::MissingSecretKey(_)
+        | AppError::InvalidPublicKey => 5,
         _ => 2,
     };
     StartupError::new(code, err.to_string())
@@ -186,29 +218,36 @@ fn app_startup_error(err: AppError) -> StartupError {
 
 pub fn serve() -> Result<(), StartupError> {
     let home = app::home_dir();
-    let db = app::db_path(&home);
-    if !db.exists() {
-        return Err(StartupError::new(2, AppError::NotInitialized.to_string()));
-    }
-    let store = keystore::default_keystore(&home);
-    let app = App::open(&home, store.as_ref()).map_err(app_startup_error)?;
+    let vault = open_vault(&home).map_err(|message| StartupError::new(2, message))?;
     let auth = if let Some(token) = std::env::var_os(API_KEY_ENV) {
-        let hash = access::api_key_hash(&token.to_string_lossy())
+        let token = token.to_string_lossy();
+        let seed = access::parse_api_key(&token)
             .map_err(|e| StartupError::new(e.exit_code(), e.to_string()))?;
-        let exists = app
-            .vault
+        let hash = access::api_key_hash(&token)
+            .map_err(|e| StartupError::new(e.exit_code(), e.to_string()))?;
+        let id = vault
             .authenticate_api_key(&hash)
-            .map_err(|e| StartupError::new(5, e.to_string()))?;
-        if exists.is_none() {
-            return Err(StartupError::new(2, "invalid API key"));
+            .map_err(|e| StartupError::new(5, e.to_string()))?
+            .ok_or_else(|| StartupError::new(2, "invalid API key"))?;
+        if vault
+            .schema_version()
+            .map_err(|e| StartupError::new(5, e.to_string()))?
+            < 3
+        {
+            return Err(StartupError::new(
+                5,
+                "vault requires owner migration; run an owner command with the master key first",
+            ));
         }
-        ServerAuth::Key(hash)
+        ServerAuth::Key { id, hash, seed }
     } else {
-        access::owner_auth(&app.vault)
-            .map_err(|e| StartupError::new(e.exit_code(), e.to_string()))?;
+        access::owner_auth(&vault).map_err(|e| StartupError::new(e.exit_code(), e.to_string()))?;
+        let store = keystore::default_keystore(&home);
+        let app = App::open(&home, store.as_ref()).map_err(app_startup_error)?;
+        drop(app);
         ServerAuth::Owner
     };
-    drop(app);
+    drop(vault);
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

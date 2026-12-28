@@ -270,7 +270,13 @@ fn api_key_scopes_are_additive_and_folder_subtrees_match() {
     vault.set_folder("C", "workshop").unwrap();
     let hash = vec![7u8; 32];
     vault
-        .key_create("bot", &hash, &["A".to_string()], &["work".to_string()])
+        .key_create(
+            "bot",
+            &hash,
+            &[0u8; 32],
+            &["A".to_string()],
+            &["work".to_string()],
+        )
         .unwrap();
     let id = vault.authenticate_api_key(&hash).unwrap().unwrap();
     let listed: Vec<String> = vault
@@ -292,7 +298,7 @@ fn api_key_grant_revoke_delete_and_cascade() {
     vault.upsert(&local("A", "", b"a", Approval::Ask)).unwrap();
     vault.upsert(&local("B", "", b"b", Approval::Ask)).unwrap();
     vault
-        .key_create("bot", &[1u8; 32], &["A".to_string()], &[])
+        .key_create("bot", &[1u8; 32], &[0u8; 32], &["A".to_string()], &[])
         .unwrap();
     let id = vault.authenticate_api_key(&[1u8; 32]).unwrap().unwrap();
     vault
@@ -319,7 +325,7 @@ fn deleting_secret_cascades_api_key_secret_grants() {
     let vault = Vault::open_in_memory().unwrap();
     vault.upsert(&local("A", "", b"a", Approval::Ask)).unwrap();
     vault
-        .key_create("bot", &[2u8; 32], &["A".to_string()], &[])
+        .key_create("bot", &[2u8; 32], &[0u8; 32], &["A".to_string()], &[])
         .unwrap();
     let id = vault.authenticate_api_key(&[2u8; 32]).unwrap().unwrap();
     assert_eq!(vault.key_list().unwrap()[0].secrets, vec!["A".to_string()]);
@@ -333,19 +339,25 @@ fn deleting_secret_cascades_api_key_secret_grants() {
 fn api_key_validation_errors_are_explicit() {
     let vault = Vault::open_in_memory().unwrap();
     assert!(matches!(
-        vault.key_create("bot", &[1u8; 32], &[], &[]),
+        vault.key_create("bot", &[1u8; 32], &[0u8; 32], &[], &[]),
         Err(VaultError::EmptyScopes)
     ));
     assert!(matches!(
-        vault.key_create("-bad", &[1u8; 32], &["A".to_string()], &[]),
+        vault.key_create("-bad", &[1u8; 32], &[0u8; 32], &["A".to_string()], &[]),
         Err(VaultError::InvalidKeyName)
     ));
     assert!(matches!(
-        vault.key_create("bot", &[1u8; 32], &["MISSING".to_string()], &[]),
+        vault.key_create("bot", &[1u8; 32], &[0u8; 32], &["MISSING".to_string()], &[]),
         Err(VaultError::SecretNotFound(_))
     ));
     assert!(matches!(
-        vault.key_create("bot", &[1u8; 32], &[], &["bad//folder".to_string()]),
+        vault.key_create(
+            "bot",
+            &[1u8; 32],
+            &[0u8; 32],
+            &[],
+            &["bad//folder".to_string()]
+        ),
         Err(VaultError::InvalidFolder)
     ));
 }

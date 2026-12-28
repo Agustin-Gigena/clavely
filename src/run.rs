@@ -8,8 +8,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::access;
 use crate::approval::{self, ApprovalError, Prompter, SecretApproval};
-use crate::crypto::Cipher;
-use crate::providers::{self, ResolveError};
+use crate::providers::{self, KeyMaterial, ResolveError};
 use crate::redact::Redactor;
 use crate::vault::{Approval, Vault};
 
@@ -77,7 +76,7 @@ impl Sink for CaptureSink {
 
 pub struct RunRequest<'a> {
     pub vault: &'a Vault,
-    pub cipher: &'a Cipher,
+    pub key: &'a KeyMaterial<'a>,
     pub prompter: &'a dyn Prompter,
     pub project: &'a Path,
     pub argv: &'a [String],
@@ -127,10 +126,13 @@ pub fn execute(req: RunRequest<'_>, sink: &mut dyn Sink) -> Result<i32, RunError
     }
     let mut pending: Vec<Pending> = Vec::with_capacity(records.len());
     for record in records {
-        let value = providers::resolve_secret(req.cipher, &record).map_err(|e| match e {
-            ResolveError::Decrypt(_) => RunError::Vault("decryption failed".into()),
-            ResolveError::Bitwarden(err) => RunError::Resolve(err.to_string()),
-        })?;
+        let value =
+            providers::resolve_secret(req.vault, req.key, &record).map_err(|e| match e {
+                ResolveError::Decrypt(_) => RunError::Vault("decryption failed".into()),
+                ResolveError::Bitwarden(err) => RunError::Resolve(err.to_string()),
+                ResolveError::KeyUnavailable(message) => RunError::Vault(message),
+                ResolveError::Vault(message) => RunError::Vault(message),
+            })?;
         pending.push(Pending {
             name: record.name,
             description: record.description,

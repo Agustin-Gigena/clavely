@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
+use crate::crypto::{api_public_key, generate_api_key_seed, KEY_LEN};
 use crate::vault::{Vault, VaultError};
 
 pub const API_KEY_ENV: &str = "CLAVELY_API_KEY";
@@ -101,15 +102,27 @@ pub fn folder_matches(grant: &str, folder: &str) -> bool {
             .unwrap_or(false)
 }
 
-pub fn generate_api_key() -> (String, Vec<u8>) {
-    let mut bytes = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
-    let token = format!("clv_{}", hex::encode(bytes));
-    let hash = api_key_hash(&token).expect("generated token is valid");
-    (token, hash)
+pub struct GeneratedApiKey {
+    pub token: String,
+    pub hash: Vec<u8>,
+    pub seed: Zeroizing<[u8; KEY_LEN]>,
+    pub public_key: [u8; KEY_LEN],
 }
 
-pub fn api_key_hash(token: &str) -> Result<Vec<u8>, AccessError> {
+pub fn generate_api_key() -> GeneratedApiKey {
+    let seed = generate_api_key_seed();
+    let token = format!("clv_{}", hex::encode(*seed));
+    let hash = api_key_hash(&token).expect("generated token is valid");
+    let public_key = api_public_key(&seed);
+    GeneratedApiKey {
+        token,
+        hash,
+        seed,
+        public_key,
+    }
+}
+
+pub fn parse_api_key(token: &str) -> Result<Zeroizing<[u8; KEY_LEN]>, AccessError> {
     let Some(hex_part) = token.strip_prefix("clv_") else {
         return Err(AccessError::InvalidApiKey);
     };
@@ -120,6 +133,13 @@ pub fn api_key_hash(token: &str) -> Result<Vec<u8>, AccessError> {
     {
         return Err(AccessError::InvalidApiKey);
     }
+    let bytes = hex::decode(hex_part).map_err(|_| AccessError::InvalidApiKey)?;
+    let seed: [u8; KEY_LEN] = bytes.try_into().map_err(|_| AccessError::InvalidApiKey)?;
+    Ok(Zeroizing::new(seed))
+}
+
+pub fn api_key_hash(token: &str) -> Result<Vec<u8>, AccessError> {
+    let _ = parse_api_key(token)?;
     Ok(Sha256::digest(token.as_bytes()).to_vec())
 }
 

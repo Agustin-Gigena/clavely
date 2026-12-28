@@ -1,5 +1,7 @@
 use clavely::app::{db_path, App, AppError};
+use clavely::crypto::{owner_wrap_context, Cipher};
 use clavely::keystore::{KeyStoreError, MasterKeyStore};
+use clavely::providers::{resolve_secret, KeyMaterial};
 use clavely::vault::{Approval, NewSecret, SecretValue};
 use std::sync::Mutex;
 
@@ -73,7 +75,12 @@ fn reopened_app_decrypts_existing_secret() {
     let home = dir.path().join("home");
     let store = FakeStore(Mutex::new(None));
     let app = App::init(&home, &store).unwrap();
-    let blob = app.cipher.encrypt("API_KEY", "s3cr3t-value").unwrap();
+    let dek = Cipher::generate();
+    let blob = dek.encrypt("API_KEY", "s3cr3t-value").unwrap();
+    let owner_wrap = app
+        .cipher
+        .wrap_key(&owner_wrap_context("API_KEY"), &dek.key_bytes())
+        .unwrap();
     app.vault
         .upsert(&NewSecret {
             name: "API_KEY".into(),
@@ -82,14 +89,16 @@ fn reopened_app_decrypts_existing_secret() {
             value: SecretValue::Local(blob),
         })
         .unwrap();
+    app.vault.set_secret_key("API_KEY", &owner_wrap).unwrap();
     drop(app);
 
     let reopened = App::open(&home, &store).unwrap();
     let record = reopened.vault.get("API_KEY").unwrap().unwrap();
+    let owner = KeyMaterial::Owner(&reopened.cipher);
     match record.value {
-        SecretValue::Local(blob) => {
+        SecretValue::Local(_) => {
             assert_eq!(
-                &*reopened.cipher.decrypt("API_KEY", &blob).unwrap(),
+                &*resolve_secret(&reopened.vault, &owner, &record).unwrap(),
                 "s3cr3t-value"
             );
         }
@@ -108,4 +117,39 @@ fn open_with_existing_vault_but_missing_master_key_is_key_store_error() {
         App::open(&home, &empty),
         Err(AppError::KeyStore(KeyStoreError::MissingKey))
     ));
+}
+
+#[test]
+fn v2_local_secret_migrates_to_per_secret_dek_on_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let store = FakeStore(Mutex::new(None));
+    let app = App::init(&home, &store).unwrap();
+    let old_blob = app.cipher.encrypt("OLD_KEY", "legacy-secret").unwrap();
+    app.vault
+        .upsert(&NewSecret {
+            name: "OLD_KEY".into(),
+            description: "legacy".into(),
+            approval: Approval::Ask,
+            value: SecretValue::Local(old_blob),
+        })
+        .unwrap();
+    drop(app);
+    {
+        let conn = rusqlite::Connection::open(db_path(&home)).unwrap();
+        conn.execute(
+            "UPDATE settings SET value = '2' WHERE key = 'schema_version'",
+            [],
+        )
+        .unwrap();
+    }
+
+    let reopened = App::open(&home, &store).unwrap();
+    assert_eq!(reopened.vault.schema_version().unwrap(), 3);
+    let record = reopened.vault.get("OLD_KEY").unwrap().unwrap();
+    let owner = KeyMaterial::Owner(&reopened.cipher);
+    assert_eq!(
+        &*resolve_secret(&reopened.vault, &owner, &record).unwrap(),
+        "legacy-secret"
+    );
 }

@@ -1,11 +1,12 @@
 #![cfg(unix)]
 
-use clavely::crypto::Cipher;
+use clavely::access::generate_api_key;
+use clavely::crypto::{api_wrap_context, owner_wrap_context, seal_key_to_public, Cipher};
 use clavely::providers::{
-    extract_bw_field, parse_bw_ref, resolve_bitwarden_with, resolve_secret, ProviderError,
-    ResolveError,
+    extract_bw_field, parse_bw_ref, resolve_bitwarden_with, resolve_secret, KeyMaterial,
+    ProviderError, ResolveError,
 };
-use clavely::vault::{Approval, SecretRecord, SecretValue};
+use clavely::vault::{Approval, NewSecret, SecretValue, Vault};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
@@ -118,20 +119,65 @@ fn missing_bw_binary_is_reported() {
 
 #[test]
 fn resolve_secret_decrypts_local_and_reports_decrypt_errors() {
-    let cipher = Cipher::generate();
-    let blob = cipher.encrypt("API_KEY", "s3cr3t").unwrap();
-    let record = SecretRecord {
-        name: "API_KEY".into(),
-        description: "d".into(),
-        folder: String::new(),
-        approval: Approval::Ask,
-        value: SecretValue::Local(blob.clone()),
-    };
-    assert_eq!(&*resolve_secret(&cipher, &record).unwrap(), "s3cr3t");
+    let master = Cipher::generate();
+    let dek = Cipher::generate();
+    let blob = dek.encrypt("API_KEY", "s3cr3t").unwrap();
+    let owner_wrap = master
+        .wrap_key(&owner_wrap_context("API_KEY"), &dek.key_bytes())
+        .unwrap();
+    let vault = Vault::open_in_memory().unwrap();
+    vault
+        .upsert(&NewSecret {
+            name: "API_KEY".into(),
+            description: "d".into(),
+            approval: Approval::Ask,
+            value: SecretValue::Local(blob),
+        })
+        .unwrap();
+    vault.set_secret_key("API_KEY", &owner_wrap).unwrap();
+    let record = vault.get("API_KEY").unwrap().unwrap();
+
+    let owner = KeyMaterial::Owner(&master);
+    assert_eq!(&*resolve_secret(&vault, &owner, &record).unwrap(), "s3cr3t");
 
     let other = Cipher::generate();
+    let other_owner = KeyMaterial::Owner(&other);
     assert!(matches!(
-        resolve_secret(&other, &record),
+        resolve_secret(&vault, &other_owner, &record),
         Err(ResolveError::Decrypt(_))
+    ));
+
+    let generated = generate_api_key();
+    let key_id = vault
+        .key_create(
+            "bot",
+            &generated.hash,
+            &generated.public_key,
+            &["API_KEY".to_string()],
+            &[],
+        )
+        .unwrap();
+    let context = api_wrap_context(key_id, &generated.public_key, "API_KEY");
+    let wrap = seal_key_to_public(&generated.public_key, &context, &dek.key_bytes()).unwrap();
+    vault.set_key_wrap(key_id, "API_KEY", &wrap).unwrap();
+    let api = KeyMaterial::Api {
+        key_id,
+        seed: &generated.seed,
+    };
+    assert_eq!(&*resolve_secret(&vault, &api, &record).unwrap(), "s3cr3t");
+    let wrong = generate_api_key();
+    let wrong_api = KeyMaterial::Api {
+        key_id,
+        seed: &wrong.seed,
+    };
+    assert!(matches!(
+        resolve_secret(&vault, &wrong_api, &record),
+        Err(ResolveError::Decrypt(_))
+    ));
+
+    vault.delete_key_wrap(key_id, "API_KEY").unwrap();
+    assert!(matches!(
+        resolve_secret(&vault, &api, &record),
+        Err(ResolveError::KeyUnavailable(_))
     ));
 }

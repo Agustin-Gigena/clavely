@@ -33,7 +33,7 @@ clavely init
 - `vault.db` in the clavely configuration directory (`~/.config/clavely` on Linux, `~/Library/Application Support/clavely` on macOS, and `%APPDATA%\clavely` on Windows by default).
 - A random 256-bit master key in your OS keyring under service `clavely`, account `master-key`.
 
-Set `CLAVELY_HOME` to use a different vault directory. A single keyring entry belongs to one vault; if you relocate or copy a vault, preserve its master key too. There is no passphrase fallback in v0.2.0, and headless Linux environments without a Secret Service are not supported.
+Set `CLAVELY_HOME` to use a different vault directory. A single keyring entry belongs to one vault; if you relocate or copy a vault, preserve its master key too. There is no passphrase fallback in v0.2.0. Owner commands need the OS keyring; headless agents can use a scoped `CLAVELY_API_KEY` with a copied/mounted schema-v3 `vault.db` and do not need the master key or a Secret Service.
 
 Create a secret and a scoped key, then use it:
 
@@ -45,7 +45,7 @@ clavely list --json
 clavely run --with OPENAI_API_KEY -- sh -c 'curl -sS https://api.openai.com/v1/models -H "Authorization: Bearer $OPENAI_API_KEY"'
 ```
 
-The API key is printed once when created; only its hash is stored in the vault. Owner commands (`set`, `move`, `folders`, `approval`, `rm`, `owner passwd`, and `key ...`) prompt for the owner password on `/dev/tty` and refuse to run while `CLAVELY_API_KEY` is set. For local terminal commands, unset the variable when you need owner access.
+The API key is printed once when created; the vault stores its SHA-256 hash for lookup, its X25519 public key, and only the per-secret data keys wrapped to that public key. The `clv_...` token itself is the capability private key, so keep it secret. Owner commands (`set`, `move`, `folders`, `approval`, `rm`, `owner passwd`, and `key ...`) prompt for the owner password on `/dev/tty` and refuse to run while `CLAVELY_API_KEY` is set. For local terminal commands, unset the variable when you need owner access. Use `clavely key rotate NAME` to replace a key token and rebuild its wraps; legacy keys from schema v2 must be rotated once after upgrading.
 
 Optional agent integration:
 
@@ -95,7 +95,7 @@ Feature options:
 
 Project files are written by the feature's `postCreateCommand` in the workspace, never in `$HOME`. If `installMCPServer` is enabled, the generated MCP entry does not contain `CLAVELY_API_KEY`. After the container starts, create or unlock the vault and add the scoped key to the MCP entry's `env` (or your harness's environment) yourself. Never commit a real key to the repository.
 
-To import a host vault instead of binding it at its default path, mount the host config directory (for example at `/mnt/clavely`) and enable `importLocalConfig`. The feature copies `vault.db` once to the container's `CLAVELY_HOME` and does not overwrite an existing container vault. It does not import the OS keyring master key; see the caveat below.
+To import a host vault instead of binding it at its default path, mount the host config directory (for example at `/mnt/clavely`) and enable `importLocalConfig`. The feature copies `vault.db` once to the container's `CLAVELY_HOME` and does not overwrite an existing container vault. It does not import the OS keyring master key; see the caveat below. After the host vault has been opened once with the master key (schema v3 migration), an agent in the container can use a scoped `CLAVELY_API_KEY` to decrypt only its granted local secrets from the copied vault without the master key.
 
 ### Share and persist secrets with a mount
 
@@ -130,6 +130,6 @@ Adjust the target to the `HOME` of your `remoteUser` (for example `/home/node/.c
 ]
 ```
 
-Mounting this path persists and shares `vault.db` (whether bound in place or copied with `importLocalConfig`), but **the vault directory does not contain the master key**. clavely stores the master key in the OS keyring (`clavely` / `master-key`), so a container with a different keyring cannot decrypt local-encrypted secrets from a mounted vault. For local-encrypted secrets, ensure the same master key is available in the container's keyring; containers without a usable Secret Service (or equivalent keyring) cannot use those secrets. Keep backups of the vault file and the keyring entry together, and never commit or share the master key or `vault.db` as repository files.
+Mounting this path persists and shares `vault.db` (whether bound in place or copied with `importLocalConfig`), but **the vault directory does not contain the master key**. clavely stores the master key in the OS keyring (`clavely` / `master-key`) and uses it to wrap each secret's data key for the owner. Owner commands (`set`, `move`, `key ...`, owner-mode `run`/`mcp`) in the container still need a usable OS keyring/Secret Service or the same master key exposed there. In contrast, agents can run `list`, `run`, and `mcp` with a schema-v3 scoped `CLAVELY_API_KEY`; each key receives only wrapped data keys for its granted local secrets, so the container can decrypt those secrets without the master key. Do not mount a raw master key into the container. Keep backups of the vault file and the keyring entry together, and never commit or share the master key, a `clv_...` token, or `vault.db` as repository files.
 
-If you mount an existing host vault, do not run `clavely init` inside the container; use the existing vault (and its master key) instead. For Bitwarden-backed secrets, `BW_SESSION` must also be available in the container environment.
+If you mount an existing host vault, do not run `clavely init` inside the container; use the existing vault. Open it once on the host with the master key so schema-v3 per-secret wraps exist, then rotate any pre-v3 API key with `clavely key rotate NAME` before using its token in the container. For Bitwarden-backed secrets, `BW_SESSION` must also be available in the container environment.
