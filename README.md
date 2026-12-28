@@ -54,7 +54,7 @@ clavely run --with OPENAI_API_KEY -- sh -c 'curl -sS https://api.openai.com/v1/m
 
 `clavely init` asks for the owner password twice with hidden input on `/dev/tty`, and `clavely set NAME` prompts for the value with hidden input in a terminal instead of reading stdin. Values and passwords are never passed as command-line arguments or written to shell history.
 
-Owner commands (`set`, `move`, `folders`, `approval`, `rm`, `key`, `owner passwd`) require interactive owner authentication on `/dev/tty`; if `CLAVELY_API_KEY` is set they still prompt for the owner password. `list`, `run`, and `mcp` accept either the owner password or a scoped API key; without either credential they fail.
+Owner commands (`set`, `move`, `folders`, `approval`, `rm`, `key`, `owner passwd`, `history`) require interactive owner authentication on `/dev/tty`; if `CLAVELY_API_KEY` is set they still prompt for the owner password. `list`, `run`, and `mcp` accept either the owner password or a scoped API key; without either credential they fail.
 
 ### Folders and scoped API keys
 
@@ -142,6 +142,7 @@ There is no tool to read a value. Approval prompts go to `/dev/tty`; if no termi
 | `clavely owner passwd` | Set or change the owner password (verifies the current one first). |
 | `clavely set NAME [--description TEXT] [--approval ask\|auto] [--from-bw "item[/field]"] [--local] [--folder PATH]` | Create or replace a secret. Local values come from a hidden prompt or stdin. |
 | `clavely list [--json] [--folder PATH]` | List only `name` and `description`, optionally within a folder subtree. |
+| `clavely history [NAME] [--json]` | Show owner-only usage history for a secret (or all secrets): timestamp, secret, and the API key name or `owner` that used it. |
 | `clavely move NAME PATH` | Move a secret to a folder (`/` for root). |
 | `clavely folders [--json]` | Show folders and their direct secrets. |
 | `clavely approval NAME ask\|auto` | Change a secret's approval policy. |
@@ -187,7 +188,7 @@ Out of scope (documented, not prevented):
 
 - A determined agent can exfiltrate a value it is allowed to run with (for example base64-encoding it, sending it over the network, or reading `/proc/<pid>/environ` as the same user).
 - Root access or access to the OS keyring; any process holding a scoped API key can decrypt and exfiltrate exactly the local secrets granted to that key.
-- A determined agent can also inspect secret metadata (names, descriptions, folders, grants, wrapped keys) in `vault.db`.
+- A determined agent can also inspect secret metadata (names, descriptions, folders, grants, wrapped keys, and usage history) in `vault.db`; history never contains secret values or API key tokens.
 - Short or pathological values can make redaction noisy; they are still redacted.
 
 ### Cryptography

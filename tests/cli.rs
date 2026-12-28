@@ -873,6 +873,89 @@ fn key_rotate_replaces_token_and_rebuilds_capability_wraps() {
 }
 
 #[test]
+fn usage_history_records_actor_and_is_owner_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    assert!(run_cli(
+        home,
+        &["init", "--storage", "local", "--default-approval", "auto"],
+        None
+    )
+    .status
+    .success());
+    assert!(run_cli(home, &["set", "API_KEY"], Some(b"value-one"))
+        .status
+        .success());
+    assert!(run_cli(home, &["set", "OTHER_KEY"], Some(b"value-two"))
+        .status
+        .success());
+
+    let out = run_cli(home, &["run", "--with", "API_KEY", "--", "true"], None);
+    assert!(out.status.success(), "owner run failed: {}", stderr(&out));
+
+    let created = run_cli(home, &["key", "create", "bot", "--secret", "API_KEY"], None);
+    assert!(
+        created.status.success(),
+        "key create failed: {}",
+        stderr(&created)
+    );
+    let token = String::from_utf8(created.stdout)
+        .unwrap()
+        .trim()
+        .to_string();
+    let out = run_cli_env(
+        home,
+        &["run", "--with", "API_KEY", "--", "true"],
+        None,
+        &[("CLAVELY_API_KEY", token.as_str())],
+    );
+    assert!(out.status.success(), "scoped run failed: {}", stderr(&out));
+
+    let denied = run_cli_env(
+        home,
+        &["history", "--json"],
+        None,
+        &[
+            ("CLAVELY_API_KEY", token.as_str()),
+            ("CLAVELY_TEST_OWNER_PASSWORD", ""),
+            ("CLAVELY_TEST_NO_TTY", "1"),
+        ],
+    );
+    assert_eq!(denied.status.code(), Some(2));
+    assert!(stderr(&denied).contains("owner authentication requires a terminal"));
+
+    let out = run_cli(home, &["history", "--json"], None);
+    assert!(out.status.success(), "history failed: {}", stderr(&out));
+    let history: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let entries = history.as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0]["secret"], "API_KEY");
+    assert_eq!(entries[0]["api_key"], "bot");
+    assert_eq!(entries[1]["secret"], "API_KEY");
+    assert!(entries[1]["api_key"].is_null());
+    assert!(entries[0]["used_at"].as_i64().unwrap() > 0);
+
+    let filtered = run_cli(home, &["history", "OTHER_KEY", "--json"], None);
+    assert!(filtered.status.success());
+    assert_eq!(String::from_utf8(filtered.stdout).unwrap().trim(), "[]");
+
+    let human = run_cli(home, &["history", "API_KEY"], None);
+    assert!(human.status.success(), "history failed: {}", stderr(&human));
+    assert!(String::from_utf8_lossy(&human.stdout).contains("API_KEY\tbot"));
+    assert!(String::from_utf8_lossy(&human.stdout).contains("API_KEY\towner"));
+
+    let deleted = run_cli(home, &["key", "delete", "bot"], None);
+    assert!(
+        deleted.status.success(),
+        "key delete failed: {}",
+        stderr(&deleted)
+    );
+    let out = run_cli(home, &["history", "--json"], None);
+    let history: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(history[0]["api_key"], "bot");
+}
+
+#[test]
 fn update_checks_latest_and_installs_only_when_outdated() {
     use std::os::unix::fs::PermissionsExt;
 

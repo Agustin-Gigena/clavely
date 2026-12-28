@@ -141,7 +141,7 @@ A secret is always in exactly one folder. New secrets without `--folder` go to t
 
 ### Owner password
 
-The owner password protects owner-only commands: `set`, `move`, `folders`, `approval`, `rm`, `owner`, and `key`. It is prompted interactively on `/dev/tty`; it is never read from argv or an environment variable. Set or change it with:
+The owner password protects owner-only commands: `set`, `move`, `folders`, `approval`, `rm`, `owner`, `key`, and `history`. It is prompted interactively on `/dev/tty`; it is never read from argv or an environment variable. Set or change it with:
 
 ```sh
 clavely owner passwd
@@ -207,6 +207,14 @@ clavely list --json
 ```
 
 There is deliberately no command, flag, or MCP tool that prints a secret value.
+
+Show the owner-only usage history:
+
+```sh
+clavely history [NAME] [--json]
+```
+
+Every successful `run` (CLI or MCP) records one row per injected secret with its UTC usage timestamp and the actor: the API key name, or `owner` when owner credentials were used. API key names are snapshotted at use time, so history remains after the key is deleted; removing a secret removes its history. JSON entries have `secret`, `api_key` (`null` for owner), and `used_at` (Unix seconds). `history` requires owner authentication, even when `CLAVELY_API_KEY` is set. Usage history is stored as metadata in `vault.db`, so anyone who can read the vault file can see it; it never contains secret values or API key tokens.
 
 Remove a secret, its approval policy, and its stored grants:
 
@@ -377,7 +385,7 @@ What clavely does not prevent:
 
 - A process that is allowed to run with a secret can exfiltrate it (for example by base64-encoding it, encoding it into a file, or reading `/proc/<pid>/environ` as the same user).
 - Any process holding a scoped API key can decrypt and exfiltrate exactly the local secrets granted to that key; a leaked token is a capability.
-- Someone with root access or access to your OS keyring can read the master key, and a reader of `vault.db` can see names, descriptions, folders, grants, and wrapped keys.
+- Someone with root access or access to your OS keyring can read the master key, and a reader of `vault.db` can see names, descriptions, folders, grants, wrapped keys, and usage history; history never contains secret values or API key tokens.
 - Short or unusual values can make redaction noisy; they are still replaced wherever they appear in captured output.
 
 Practical limits in v0.2:
@@ -401,6 +409,7 @@ Back up the vault file and the master keyring entry together. Without the keyrin
 | `clavely owner passwd` | Set or change the owner password (verifies the current password first). |
 | `clavely set NAME [--description TEXT] [--approval ask\|auto] [--from-bw "item[/field]"] [--local] [--folder PATH]` | Create or replace a secret. Local values come from a hidden terminal prompt or stdin. |
 | `clavely list [--json] [--folder PATH]` | Print secret names and descriptions only, optionally within a folder subtree. |
+| `clavely history [NAME] [--json]` | Show owner-only secret usage history (timestamp, secret, API key name or `owner`). |
 | `clavely move NAME PATH` | Move a secret to a folder (`/` for root). |
 | `clavely folders [--json]` | Show folders and their direct secrets. |
 | `clavely approval NAME ask\|auto` | Change a secret's approval policy. |

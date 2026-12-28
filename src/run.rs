@@ -156,6 +156,11 @@ pub fn execute(req: RunRequest<'_>, sink: &mut dyn Sink) -> Result<i32, RunError
         Err(ApprovalError::Vault(e)) => return Err(RunError::Vault(e.to_string())),
     }
 
+    let used_names: Vec<String> = pending.iter().map(|p| p.name.clone()).collect();
+    req.vault
+        .record_usage(&used_names, req.key_id)
+        .map_err(|e| RunError::Vault(e.to_string()))?;
+
     let redact_values: Vec<(String, String)> = pending
         .iter()
         .map(|p| (p.name.clone(), p.value.as_str().to_string()))

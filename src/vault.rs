@@ -97,6 +97,13 @@ pub struct ApiKeySummary {
     pub folders: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UsageRecord {
+    pub secret: String,
+    pub api_key: Option<String>,
+    pub used_at: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     pub local_enabled: bool,
@@ -242,6 +249,13 @@ impl Vault {
                key_id INTEGER NOT NULL REFERENCES api_keys(id) ON DELETE CASCADE,
                folder TEXT NOT NULL,
                PRIMARY KEY (key_id, folder)
+             );
+             CREATE TABLE IF NOT EXISTS secret_usage (
+               id INTEGER PRIMARY KEY,
+               secret_name TEXT NOT NULL REFERENCES secrets(name) ON DELETE CASCADE,
+               key_id INTEGER REFERENCES api_keys(id) ON DELETE SET NULL,
+               key_name TEXT,
+               used_at INTEGER NOT NULL
              );",
         )?;
         let vault = Self { conn };
@@ -708,6 +722,60 @@ impl Vault {
             let deleted = conn.execute("DELETE FROM secrets WHERE name = ?1", params![name])?;
             Ok(deleted > 0)
         })
+    }
+
+    pub fn record_usage(
+        &self,
+        secret_names: &[String],
+        key_id: Option<i64>,
+    ) -> Result<(), VaultError> {
+        if secret_names.is_empty() {
+            return Ok(());
+        }
+        self.with_write_tx(|conn| {
+            let key_name: Option<String> = match key_id {
+                Some(id) => conn
+                    .query_row(
+                        "SELECT name FROM api_keys WHERE id = ?1",
+                        params![id],
+                        |row| row.get(0),
+                    )
+                    .optional()?,
+                None => None,
+            };
+            let used_at = now_epoch();
+            for secret_name in secret_names {
+                conn.execute(
+                    "INSERT INTO secret_usage (secret_name, key_id, key_name, used_at)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![secret_name, key_id, key_name, used_at],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn usage_history(&self, secret_name: Option<&str>) -> Result<Vec<UsageRecord>, VaultError> {
+        fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<UsageRecord> {
+            Ok(UsageRecord {
+                secret: row.get(0)?,
+                api_key: row.get(1)?,
+                used_at: row.get(2)?,
+            })
+        }
+        if let Some(name) = secret_name {
+            let mut stmt = self.conn.prepare(
+                "SELECT secret_name, key_name, used_at FROM secret_usage
+                 WHERE secret_name = ?1 ORDER BY id DESC",
+            )?;
+            let rows = stmt.query_map(params![name], map_row)?;
+            return Ok(rows.collect::<Result<Vec<_>, _>>()?);
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT secret_name, key_name, used_at FROM secret_usage ORDER BY id DESC")?;
+        let rows = stmt.query_map([], map_row)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     pub fn has_grant(

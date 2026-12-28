@@ -76,6 +76,12 @@ enum Commands {
         #[arg(long)]
         folder: Option<String>,
     },
+    /// Show owner-only usage history for secrets
+    History {
+        name: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Move a secret to another folder (use `/` for root)
     Move { name: String, path: String },
     /// Show folders and their direct secrets
@@ -207,6 +213,7 @@ pub fn run<I: IntoIterator<Item = String>>(args: I) -> Result<i32, CliError> {
             folder,
         } => cmd_set(&name, description, approval, from_bw, local, folder),
         Commands::List { json, folder } => cmd_list(json, folder),
+        Commands::History { name, json } => cmd_history(name.as_deref(), json),
         Commands::Move { name, path } => cmd_move(&name, &path),
         Commands::Folders { json } => cmd_folders(json),
         Commands::Approval { name, policy } => cmd_approval(&name, policy.into()),
@@ -540,6 +547,52 @@ fn cmd_set(
     Ok(0)
 }
 
+fn format_utc(epoch: i64) -> String {
+    let days = epoch.div_euclid(86_400);
+    let secs = epoch.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+        y,
+        m,
+        d,
+        secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    )
+}
+
+fn cmd_history(name: Option<&str>, json: bool) -> Result<i32, CliError> {
+    let vault = open_vault()?;
+    require_owner(&vault)?;
+    let entries = vault.usage_history(name).map_err(map_vault_error)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&entries).map_err(|e| CliError::new(2, e.to_string()))?
+        );
+    } else {
+        for entry in entries {
+            println!(
+                "{}\t{}\t{}",
+                format_utc(entry.used_at),
+                entry.secret,
+                entry.api_key.as_deref().unwrap_or("owner")
+            );
+        }
+    }
+    Ok(0)
+}
+
 fn cmd_list(json: bool, folder: Option<String>) -> Result<i32, CliError> {
     let vault = open_vault()?;
     let mode = access::access_auth(&vault).map_err(map_access_error)?;
@@ -858,4 +911,15 @@ fn cmd_skill() -> Result<i32, CliError> {
 fn cmd_mcp() -> Result<i32, CliError> {
     crate::mcp::serve().map_err(|e| CliError::new(e.exit_code(), e.to_string()))?;
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_utc;
+
+    #[test]
+    fn formats_epoch_as_utc() {
+        assert_eq!(format_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(format_utc(1_700_000_000), "2023-11-14T22:13:20Z");
+    }
 }
