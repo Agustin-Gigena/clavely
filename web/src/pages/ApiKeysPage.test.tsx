@@ -29,6 +29,7 @@ const folderSummaries: FolderSummary[] = [
   { folder: "", secrets: ["root-secret"] },
   { folder: "ai", secrets: ["openai", "github"] },
   { folder: "ai/models", secrets: ["anthropic"] },
+  { folder: "work/clients", secrets: ["client"] },
 ];
 
 let writeText = vi.fn();
@@ -76,9 +77,11 @@ describe("ApiKeysPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "New key" }));
     fireEvent.input(screen.getByLabelText("Key name"), { target: { value: "ci" } });
-    fireEvent.click(screen.getByRole("checkbox", { name: "New key secret openai" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "New key secret github" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "New key folder ai" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "New key secrets" }));
+    fireEvent.click(screen.getByRole("option", { name: "New key secret openai" }));
+    fireEvent.click(screen.getByRole("option", { name: "New key secret github" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "New key folders" }));
+    fireEvent.click(screen.getByRole("option", { name: "New key folder ai" }));
     fireEvent.click(screen.getByRole("button", { name: "Create key" }));
 
     await waitFor(() =>
@@ -170,7 +173,8 @@ describe("ApiKeysPage", () => {
     render(<ApiKeysPage />);
 
     fireEvent.click(await screen.findByRole("button", { name: "agent" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Grant secret github" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Grant secrets" }));
+    fireEvent.click(screen.getByRole("option", { name: "Grant secret github" }));
     fireEvent.click(screen.getByRole("button", { name: "Grant access" }));
 
     await waitFor(() =>
@@ -178,7 +182,8 @@ describe("ApiKeysPage", () => {
     );
     await waitFor(() => expect(screen.getByText("Secrets: openai, github")).toBeTruthy());
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "Revoke secret github" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Revoke secrets" }));
+    fireEvent.click(screen.getByRole("option", { name: "Revoke secret github" }));
     fireEvent.click(screen.getByRole("button", { name: "Revoke access" }));
 
     await waitFor(() =>
@@ -200,9 +205,12 @@ describe("ApiKeysPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "New key" }));
     fireEvent.input(screen.getByLabelText("Key name"), { target: { value: "nested" } });
 
-    const root = screen.getByRole("checkbox", { name: "New key folder Root" });
-    const ai = screen.getByRole("checkbox", { name: "New key folder ai" });
-    const models = screen.getByRole("checkbox", { name: "New key folder ai/models" });
+    fireEvent.click(screen.getByRole("combobox", { name: "New key secrets" }));
+    fireEvent.click(screen.getByRole("option", { name: "New key secret openai" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "New key folders" }));
+    const root = screen.getByRole("option", { name: "New key folder Root" });
+    const ai = screen.getByRole("option", { name: "New key folder ai" });
+    const models = screen.getByRole("option", { name: "New key folder ai/models" });
     const rootItem = root.closest("li");
     const aiItem = ai.closest("li");
     const modelsItem = models.closest("li");
@@ -212,7 +220,6 @@ describe("ApiKeysPage", () => {
     expect(rootItem!.contains(aiItem!)).toBe(true);
     expect(aiItem!.contains(modelsItem!)).toBe(true);
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "New key secret openai" }));
     fireEvent.click(root);
     fireEvent.click(ai);
     fireEvent.click(models);
@@ -225,5 +232,40 @@ describe("ApiKeysPage", () => {
         folders: ["", "ai", "ai/models"],
       })
     );
+  });
+
+  test("filters dropdown options and keeps folder ancestors in the tree", async () => {
+    render(<ApiKeysPage />);
+
+    await screen.findByRole("button", { name: "agent" });
+    fireEvent.click(screen.getByRole("button", { name: "New key" }));
+
+    const secretInput = screen.getByRole("combobox", { name: "New key secrets" });
+    fireEvent.click(secretInput);
+    fireEvent.input(secretInput, { target: { value: "git" } });
+    expect(screen.getByRole("option", { name: "New key secret github" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "New key secret openai" })).toBeNull();
+
+    const folderInput = screen.getByRole("combobox", { name: "New key folders" });
+    fireEvent.click(folderInput);
+    fireEvent.input(folderInput, { target: { value: "models" } });
+    expect(screen.getByRole("option", { name: "New key folder ai" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "New key folder ai/models" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "New key folder work" })).toBeNull();
+  });
+
+  test("Escape closes the dropdown without closing the key dialog", async () => {
+    render(<ApiKeysPage />);
+
+    await screen.findByRole("button", { name: "agent" });
+    fireEvent.click(screen.getByRole("button", { name: "New key" }));
+    const secretsInput = screen.getByRole("combobox", { name: "New key secrets" });
+    fireEvent.click(secretsInput);
+    expect(screen.getByRole("listbox", { name: "New key secrets" })).toBeTruthy();
+
+    fireEvent.keyDown(secretsInput, { key: "Escape" });
+
+    expect(screen.queryByRole("listbox", { name: "New key secrets" })).toBeNull();
+    expect(screen.getByRole("dialog")).toBeTruthy();
   });
 });

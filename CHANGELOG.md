@@ -6,7 +6,7 @@ All notable changes to clavely are documented here. Format follows [Keep a Chang
 
 ### Changed
 
-- API key create, grant, and revoke forms select secrets and folders from the vault's available options instead of free-text inputs. Folders and subfolders render as a nested tree; selecting a folder still covers its subfolders, and Root covers every folder.
+- API key create, grant, and revoke forms select secrets and folders from searchable dropdowns instead of free-text inputs. Typing filters the available options; folders and subfolders render as a nested tree, selecting a folder still covers its subfolders, and Root covers every folder.
 
 ## [0.6.1] - 2026-12-29
 

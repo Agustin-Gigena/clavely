@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
   createKey,
@@ -86,11 +87,242 @@ function toggleValue(values: string[], value: string): string[] {
     : [...values, value];
 }
 
+function filterFolderTree(node: FolderNode, query: string): FolderNode | null {
+  if (query === "") return node;
+  const matches = displayFolder(node.folder).toLowerCase().includes(query);
+  const children = node.children
+    .map((child) => filterFolderTree(child, query))
+    .filter((child): child is FolderNode => child !== null);
+  if (!matches && children.length === 0) return null;
+  return { ...node, children: matches ? node.children : children };
+}
+
 function upsertKey(list: ApiKeySummary[], key: ApiKeySummary): ApiKeySummary[] {
   return list
     .filter((item) => item.name !== key.name)
     .concat(key)
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function FilterableDropdown({
+  context,
+  label,
+  placeholder,
+  selectedLabels,
+  disabled,
+  children,
+}: {
+  context: string;
+  label: string;
+  placeholder: string;
+  selectedLabels: string[];
+  disabled: boolean;
+  children: (filter: string) => ComponentChildren;
+}) {
+  const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState("");
+  const [menuPosition, setMenuPosition] = useState<{
+    left: number;
+    width: number;
+    top?: number;
+    bottom?: number;
+    maxHeight: number;
+  } | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const menuId = `scope-menu-${context.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${label.toLowerCase()}`;
+
+  const updatePosition = () => {
+    const rect = inputRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const margin = 8;
+    const gap = 4;
+    const width = Math.min(Math.max(rect.width, 240), window.innerWidth - margin * 2);
+    const left = Math.min(Math.max(rect.left, margin), window.innerWidth - margin - width);
+    const spaceBelow = window.innerHeight - rect.bottom - margin - gap;
+    const spaceAbove = rect.top - margin - gap;
+    const openAbove = spaceBelow < 180 && spaceAbove > spaceBelow;
+    const maxHeight = Math.max(120, Math.min(280, openAbove ? spaceAbove : spaceBelow));
+    setMenuPosition(
+      openAbove
+        ? {
+            left,
+            width,
+            bottom: window.innerHeight - rect.top + gap,
+            maxHeight,
+          }
+        : {
+            left,
+            width,
+            top: rect.bottom + gap,
+            maxHeight,
+          }
+    );
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    updatePosition();
+    const handlePointerDown = (event: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setOpen(false);
+        setFilter("");
+      }
+    };
+    const handleLayout = () => updatePosition();
+    document.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("resize", handleLayout);
+    window.addEventListener("scroll", handleLayout, true);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("resize", handleLayout);
+      window.removeEventListener("scroll", handleLayout, true);
+    };
+  }, [open]);
+
+  const openMenu = () => {
+    if (disabled || open) return;
+    setFilter("");
+    updatePosition();
+    setOpen(true);
+  };
+
+  const close = () => {
+    setOpen(false);
+    setFilter("");
+  };
+
+  const summary = selectedLabels.length > 0 ? selectedLabels.join(", ") : "";
+  const placeholderText =
+    open && selectedLabels.length > 0
+      ? `${selectedLabels.length} selected — filter`
+      : placeholder;
+
+  return (
+    <div
+      class="scope-field"
+      ref={containerRef}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && open) {
+          event.preventDefault();
+          event.stopPropagation();
+          close();
+        }
+      }}
+    >
+      <input
+        ref={inputRef}
+        type="text"
+        class="scope-select-input"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        aria-label={`${context} ${label.toLowerCase()}`}
+        autoComplete="off"
+        spellcheck={false}
+        disabled={disabled}
+        placeholder={placeholderText}
+        value={open ? filter : summary}
+        onFocus={openMenu}
+        onClick={openMenu}
+        onInput={(event) => {
+          if (!open) setOpen(true);
+          setFilter(event.currentTarget.value);
+        }}
+      />
+      <span class="scope-field-label">{label}</span>
+      <span class="scope-select-arrow" aria-hidden="true">
+        ▾
+      </span>
+      {open && (
+        <div
+          id={menuId}
+          class="scope-select-menu"
+          role="listbox"
+          aria-multiselectable="true"
+          aria-label={`${context} ${label.toLowerCase()}`}
+          style={
+            menuPosition
+              ? {
+                  left: `${menuPosition.left}px`,
+                  width: `${menuPosition.width}px`,
+                  maxHeight: `${menuPosition.maxHeight}px`,
+                  ...(menuPosition.top !== undefined
+                    ? { top: `${menuPosition.top}px` }
+                    : { bottom: `${menuPosition.bottom ?? 0}px` }),
+                }
+              : undefined
+          }
+        >
+          {children(filter)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SecretOptions({
+  context,
+  options,
+  selected,
+  disabled,
+  filter,
+  onToggle,
+}: {
+  context: string;
+  options: SecretOption[];
+  selected: string[];
+  disabled: boolean;
+  filter: string;
+  onToggle: (name: string) => void;
+}) {
+  if (options.length === 0) {
+    return (
+      <p class="hint scope-select-empty">No secrets available yet. Create a secret first.</p>
+    );
+  }
+  const query = filter.trim().toLowerCase();
+  const visible =
+    query === ""
+      ? options
+      : options.filter(
+          (secret) =>
+            secret.name.toLowerCase().includes(query) ||
+            displayFolder(secret.folder).toLowerCase().includes(query)
+        );
+  if (visible.length === 0) {
+    return <p class="hint scope-select-empty">No matches.</p>;
+  }
+  return (
+    <>
+      {visible.map((secret) => {
+        const isSelected = selected.includes(secret.name);
+        return (
+          <button
+            key={secret.name}
+            type="button"
+            class={`scope-option${isSelected ? " is-selected" : ""}`}
+            role="option"
+            aria-selected={isSelected}
+            aria-label={`${context} secret ${secret.name}`}
+            disabled={disabled}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => onToggle(secret.name)}
+          >
+            <span class="scope-option-check" aria-hidden="true">
+              {isSelected ? "✓" : ""}
+            </span>
+            <span class="scope-option-label">{secret.name}</span>
+            {secret.folder !== "" && (
+              <span class="scope-option-meta">{secret.folder}</span>
+            )}
+          </button>
+        );
+      })}
+    </>
+  );
 }
 
 function FolderTreeOptions({
@@ -106,21 +338,27 @@ function FolderTreeOptions({
   disabled: boolean;
   onToggle: (folder: string) => void;
 }) {
-  const path = node.folder === "" ? "Root" : node.folder;
+  const path = displayFolder(node.folder);
+  const isSelected = selected.includes(node.folder);
   return (
-    <li class="scope-tree-node">
-      <label class="scope-option">
-        <input
-          type="checkbox"
-          checked={selected.includes(node.folder)}
-          disabled={disabled}
-          aria-label={`${context} folder ${path}`}
-          onChange={() => onToggle(node.folder)}
-        />
+    <li class="scope-tree-node" role="none">
+      <button
+        type="button"
+        class={`scope-option${isSelected ? " is-selected" : ""}`}
+        role="option"
+        aria-selected={isSelected}
+        aria-label={`${context} folder ${path}`}
+        disabled={disabled}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => onToggle(node.folder)}
+      >
+        <span class="scope-option-check" aria-hidden="true">
+          {isSelected ? "✓" : ""}
+        </span>
         <span class="scope-option-label">{node.label}</span>
-      </label>
+      </button>
       {node.children.length > 0 && (
-        <ul class="scope-tree">
+        <ul class="scope-tree" role="group">
           {node.children.map((child) => (
             <FolderTreeOptions
               key={child.folder}
@@ -170,43 +408,49 @@ function ScopeFields({
 
   return (
     <div class="scope-fields">
-      <fieldset class="scope-group">
-        <legend>Secrets</legend>
-        {availableSecrets.length === 0 ? (
-          <p class="hint">No secrets available yet. Create a secret first.</p>
-        ) : (
-          <div class="scope-options">
-            {availableSecrets.map((secret) => (
-              <label class="scope-option" key={secret.name}>
-                <input
-                  type="checkbox"
-                  checked={selectedSecrets.includes(secret.name)}
-                  disabled={disabled}
-                  aria-label={`${context} secret ${secret.name}`}
-                  onChange={() => toggleSecret(secret.name)}
-                />
-                <span class="scope-option-label">{secret.name}</span>
-                {secret.folder !== "" && (
-                  <span class="scope-option-meta">{secret.folder}</span>
-                )}
-              </label>
-            ))}
-          </div>
-        )}
-      </fieldset>
-      <fieldset class="scope-group">
-        <legend>Folders</legend>
-        <ul class="scope-tree scope-tree-root">
-          <FolderTreeOptions
-            node={folderTree}
+      <FilterableDropdown
+        context={context}
+        label="Secrets"
+        placeholder="Select secrets"
+        selectedLabels={selectedSecrets}
+        disabled={disabled}
+      >
+        {(filter) => (
+          <SecretOptions
             context={context}
-            selected={selectedFolders}
+            options={availableSecrets}
+            selected={selectedSecrets}
             disabled={disabled}
-            onToggle={toggleFolder}
+            filter={filter}
+            onToggle={toggleSecret}
           />
-        </ul>
-        <p class="hint">Granting a folder includes its subfolders; Root covers every folder.</p>
-      </fieldset>
+        )}
+      </FilterableDropdown>
+      <FilterableDropdown
+        context={context}
+        label="Folders"
+        placeholder="Select folders"
+        selectedLabels={selectedFolders.map(displayFolder)}
+        disabled={disabled}
+      >
+        {(filter) => {
+          const filteredTree = filterFolderTree(folderTree, filter.trim().toLowerCase());
+          return filteredTree ? (
+            <ul class="scope-tree" role="group">
+              <FolderTreeOptions
+                node={filteredTree}
+                context={context}
+                selected={selectedFolders}
+                disabled={disabled}
+                onToggle={toggleFolder}
+              />
+            </ul>
+          ) : (
+            <p class="hint scope-select-empty">No matches.</p>
+          );
+        }}
+      </FilterableDropdown>
+      <p class="hint">Granting a folder includes its subfolders; Root covers every folder.</p>
     </div>
   );
 }
