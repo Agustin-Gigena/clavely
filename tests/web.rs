@@ -14,6 +14,37 @@ fn test_app() -> App {
     }
 }
 
+fn mac_test_state() -> (tempfile::TempDir, Arc<UiState>, Cipher) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("vault.db");
+    let master = Cipher::generate();
+    let vault = Vault::open_with_master(&db, &master).unwrap();
+    vault.seal_metadata_mac(&master).unwrap();
+    let verifier = Cipher::new(master.key_bytes());
+    (
+        dir,
+        UiState::new(
+            App {
+                vault,
+                cipher: master,
+            },
+            8787,
+        ),
+        verifier,
+    )
+}
+
+async fn assert_metadata_mac(state: &Arc<UiState>, master: &Cipher) {
+    let app = state.app.lock().await;
+    app.vault.verify_metadata_mac(master).unwrap();
+}
+
+async fn key_wrap(state: &Arc<UiState>, key_name: &str, secret: &str) -> Option<Vec<u8>> {
+    let app = state.app.lock().await;
+    let (key_id, _) = app.vault.key_id_and_public_key(key_name).unwrap();
+    app.vault.key_wrap(key_id, secret).unwrap()
+}
+
 async fn auth_cookie(state: &UiState) -> (String, String) {
     let mut sessions = state.sessions.lock().await;
     let token = sessions.issue_bootstrap();
@@ -698,6 +729,165 @@ async fn api_key_grant_revoke_rotate_and_delete_lifecycle() {
     .await
     .unwrap();
     assert_eq!(response_json(listed).await, serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn web_mutations_preserve_metadata_mac_and_reconcile_wraps() {
+    let (_dir, state, master) = mac_test_state();
+    assert_metadata_mac(&state, &master).await;
+    let (cookie, csrf) = auth_cookie(&state).await;
+
+    for (name, folder) in [("API_KEY", "work"), ("OTHER_KEY", "other")] {
+        let response = create_secret(
+            &state,
+            &cookie,
+            &csrf,
+            &serde_json::json!({ "name": name, "folder": folder, "value": "secret" }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        assert_metadata_mac(&state, &master).await;
+    }
+
+    let created = tower::ServiceExt::oneshot(
+        router(state.clone()),
+        api_request(
+            "POST",
+            "/api/keys",
+            &cookie,
+            Some(&csrf),
+            Some(r#"{"name":"agent","folders":["work"]}"#),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    assert_metadata_mac(&state, &master).await;
+    assert!(key_wrap(&state, "agent", "API_KEY").await.is_some());
+    assert!(key_wrap(&state, "agent", "OTHER_KEY").await.is_none());
+
+    let moved = tower::ServiceExt::oneshot(
+        router(state.clone()),
+        api_request(
+            "PATCH",
+            "/api/secrets/API_KEY",
+            &cookie,
+            Some(&csrf),
+            Some(r#"{"folder":"other"}"#),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(moved.status(), StatusCode::OK);
+    assert_metadata_mac(&state, &master).await;
+    assert!(key_wrap(&state, "agent", "API_KEY").await.is_none());
+
+    let moved = tower::ServiceExt::oneshot(
+        router(state.clone()),
+        api_request(
+            "PATCH",
+            "/api/secrets/API_KEY",
+            &cookie,
+            Some(&csrf),
+            Some(r#"{"folder":"work/clients"}"#),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(moved.status(), StatusCode::OK);
+    assert_metadata_mac(&state, &master).await;
+    assert!(key_wrap(&state, "agent", "API_KEY").await.is_some());
+
+    for (path, body, expect_wrap) in [
+        ("grant", r#"{"folders":["other"]}"#, true),
+        ("revoke", r#"{"folders":["other"]}"#, false),
+        ("grant", r#"{"secrets":["OTHER_KEY"]}"#, true),
+        ("revoke", r#"{"secrets":["OTHER_KEY"]}"#, false),
+    ] {
+        let response = tower::ServiceExt::oneshot(
+            router(state.clone()),
+            api_request(
+                "POST",
+                &format!("/api/keys/agent/{path}"),
+                &cookie,
+                Some(&csrf),
+                Some(body),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_metadata_mac(&state, &master).await;
+        assert_eq!(
+            key_wrap(&state, "agent", "OTHER_KEY").await.is_some(),
+            expect_wrap
+        );
+    }
+
+    let old_wrap = key_wrap(&state, "agent", "API_KEY").await.unwrap();
+    let rotated = tower::ServiceExt::oneshot(
+        router(state.clone()),
+        api_request("POST", "/api/keys/agent/rotate", &cookie, Some(&csrf), None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(rotated.status(), StatusCode::OK);
+    assert_metadata_mac(&state, &master).await;
+    let new_wrap = key_wrap(&state, "agent", "API_KEY").await.unwrap();
+    assert_ne!(old_wrap, new_wrap);
+    assert!(key_wrap(&state, "agent", "OTHER_KEY").await.is_none());
+
+    let deleted = tower::ServiceExt::oneshot(
+        router(state.clone()),
+        api_request("DELETE", "/api/keys/agent", &cookie, Some(&csrf), None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    assert_metadata_mac(&state, &master).await;
+
+    for name in ["OTHER_KEY", "API_KEY"] {
+        let response = tower::ServiceExt::oneshot(
+            router(state.clone()),
+            api_request(
+                "DELETE",
+                &format!("/api/secrets/{name}"),
+                &cookie,
+                Some(&csrf),
+                None,
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert_metadata_mac(&state, &master).await;
+    }
+
+    let old_hash = clavely::access::hash_owner_password("initial-password-123").unwrap();
+    state
+        .app
+        .lock()
+        .await
+        .vault
+        .set_owner_password_hash(&old_hash)
+        .unwrap();
+    assert_metadata_mac(&state, &master).await;
+    let changed = tower::ServiceExt::oneshot(
+        router(state.clone()),
+        api_request(
+            "POST",
+            "/api/owner/password",
+            &cookie,
+            Some(&csrf),
+            Some(
+                r#"{"current_password":"initial-password-123","new_password":"replacement-password-456"}"#,
+            ),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(changed.status(), StatusCode::NO_CONTENT);
+    assert_metadata_mac(&state, &master).await;
 }
 
 #[tokio::test]

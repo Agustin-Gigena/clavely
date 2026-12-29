@@ -44,12 +44,12 @@ pub struct SetSecretInput {
     pub source: SecretSourceInput,
 }
 
-fn validate_name(name: &str) -> Result<(), ServiceError> {
+pub fn validate_name(name: &str) -> Result<(), ServiceError> {
     crate::vault::validate_secret_name(name)
         .map_err(|_| ServiceError::InvalidInput(format!("invalid secret name: {name}")))
 }
 
-fn normalize_folder(path: &str) -> Result<String, ServiceError> {
+pub fn normalize_folder(path: &str) -> Result<String, ServiceError> {
     access::normalize_folder(path)
         .map_err(|_| ServiceError::InvalidInput("folder path is invalid".into()))
 }

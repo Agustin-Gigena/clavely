@@ -494,6 +494,11 @@ fn cmd_set(
     local: bool,
     folder: Option<String>,
 ) -> Result<i32, CliError> {
+    service::validate_name(name).map_err(map_service_error)?;
+    let folder = match folder {
+        Some(path) => Some(service::normalize_folder(&path).map_err(map_service_error)?),
+        None => None,
+    };
     let app = open_app()?;
     require_owner(&app.vault)?;
     let settings = app.vault.settings().map_err(map_vault_error)?;

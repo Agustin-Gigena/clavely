@@ -194,6 +194,45 @@ fn set_rejects_empty_values_and_invalid_names() {
 }
 
 #[test]
+fn set_validates_input_before_opening_vault_or_prompting() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+
+    let out = run_cli(home, &["set", "bad-name"], Some(b"value"));
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("invalid input: invalid secret name: bad-name"));
+    assert!(!home.join("vault.db").exists());
+
+    let out = run_cli(
+        home,
+        &["set", "API_KEY", "--folder", "bad//path"],
+        Some(b"value"),
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("invalid input: folder path is invalid"));
+
+    let out = run_cli(
+        home,
+        &["init", "--storage", "local", "--default-approval", "auto"],
+        None,
+    );
+    assert!(out.status.success(), "init failed: {}", stderr(&out));
+
+    let out = run_cli_env(
+        home,
+        &["set", "bad-name"],
+        None,
+        &[("CLAVELY_TEST_OWNER_PASSWORD", "wrong-owner-password")],
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("invalid input: invalid secret name: bad-name"));
+
+    let out = run_cli(home, &["set", "API_KEY", "--folder", "bad//path"], None);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("invalid input: folder path is invalid"));
+}
+
+#[test]
 fn ask_without_tty_denies_and_does_not_execute() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
