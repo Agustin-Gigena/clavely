@@ -543,6 +543,296 @@ async fn folders_returns_derived_folder_summary() {
 }
 
 #[tokio::test]
+async fn api_keys_create_returns_token_once_and_list_hides_secrets() {
+    let state = UiState::new(test_app(), 8787);
+    let (cookie, csrf) = auth_cookie(&state).await;
+    let created_secret = create_secret(
+        &state,
+        &cookie,
+        &csrf,
+        &serde_json::json!({
+            "name": "API_KEY",
+            "folder": "work",
+            "value": "secret",
+        }),
+    )
+    .await;
+    assert_eq!(created_secret.status(), StatusCode::CREATED);
+
+    let response = tower::ServiceExt::oneshot(
+        router(state.clone()),
+        api_request(
+            "POST",
+            "/api/keys",
+            &cookie,
+            Some(&csrf),
+            Some(r#"{"name":"agent","secrets":["API_KEY"],"folders":["work"]}"#),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(response.headers().get("cache-control").unwrap(), "no-store");
+    let json = response_json(response).await;
+    let token = json["token"].as_str().unwrap().to_string();
+    assert!(token.starts_with("clv_"));
+    assert_eq!(json["key"]["name"], "agent");
+    assert_eq!(json["key"]["secrets"], serde_json::json!(["API_KEY"]));
+    assert_eq!(json["key"]["folders"], serde_json::json!(["work"]));
+
+    let response = tower::ServiceExt::oneshot(
+        router(state),
+        api_request("GET", "/api/keys", &cookie, None, None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    assert!(!text.contains(&token));
+    let list: serde_json::Value = serde_json::from_str(text).unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["name"], "agent");
+    assert!(list[0].get("token").is_none());
+    assert!(list[0].get("hash").is_none());
+}
+
+#[tokio::test]
+async fn api_key_grant_revoke_rotate_and_delete_lifecycle() {
+    let state = UiState::new(test_app(), 8787);
+    let (cookie, csrf) = auth_cookie(&state).await;
+    for (name, folder) in [("API_KEY", "work"), ("OTHER_KEY", "work/clients")] {
+        let created = create_secret(
+            &state,
+            &cookie,
+            &csrf,
+            &serde_json::json!({ "name": name, "folder": folder, "value": "secret" }),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+    }
+    let created = tower::ServiceExt::oneshot(
+        router(state.clone()),
+        api_request(
+            "POST",
+            "/api/keys",
+            &cookie,
+            Some(&csrf),
+            Some(r#"{"name":"agent","secrets":["API_KEY"]}"#),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let first_token = response_json(created).await["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let granted = tower::ServiceExt::oneshot(
+        router(state.clone()),
+        api_request(
+            "POST",
+            "/api/keys/agent/grant",
+            &cookie,
+            Some(&csrf),
+            Some(r#"{"secrets":["OTHER_KEY"],"folders":["work/clients"]}"#),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(granted.status(), StatusCode::OK);
+    let json = response_json(granted).await;
+    assert_eq!(json["secrets"], serde_json::json!(["API_KEY", "OTHER_KEY"]));
+    assert_eq!(json["folders"], serde_json::json!(["work/clients"]));
+
+    let revoked = tower::ServiceExt::oneshot(
+        router(state.clone()),
+        api_request(
+            "POST",
+            "/api/keys/agent/revoke",
+            &cookie,
+            Some(&csrf),
+            Some(r#"{"secrets":["OTHER_KEY"],"folders":["work/clients"]}"#),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(revoked.status(), StatusCode::OK);
+    let json = response_json(revoked).await;
+    assert_eq!(json["secrets"], serde_json::json!(["API_KEY"]));
+    assert_eq!(json["folders"], serde_json::json!([]));
+
+    let rotated = tower::ServiceExt::oneshot(
+        router(state.clone()),
+        api_request("POST", "/api/keys/agent/rotate", &cookie, Some(&csrf), None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(rotated.status(), StatusCode::OK);
+    assert_eq!(rotated.headers().get("cache-control").unwrap(), "no-store");
+    let json = response_json(rotated).await;
+    let second_token = json["token"].as_str().unwrap();
+    assert!(second_token.starts_with("clv_"));
+    assert_ne!(second_token, first_token);
+    assert_eq!(json["key"]["name"], "agent");
+
+    let deleted = tower::ServiceExt::oneshot(
+        router(state.clone()),
+        api_request("DELETE", "/api/keys/agent", &cookie, Some(&csrf), None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    let body = axum::body::to_bytes(deleted.into_body(), 1024)
+        .await
+        .unwrap();
+    assert!(body.is_empty());
+
+    let listed = tower::ServiceExt::oneshot(
+        router(state),
+        api_request("GET", "/api/keys", &cookie, None, None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response_json(listed).await, serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn history_returns_usage_entries() {
+    let state = UiState::new(test_app(), 8787);
+    let (cookie, csrf) = auth_cookie(&state).await;
+    let created = create_secret(
+        &state,
+        &cookie,
+        &csrf,
+        &serde_json::json!({ "name": "HISTORY_KEY", "value": "secret" }),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    state
+        .app
+        .lock()
+        .await
+        .vault
+        .record_usage(&["HISTORY_KEY".to_string()], None)
+        .unwrap();
+
+    let response = tower::ServiceExt::oneshot(
+        router(state),
+        api_request("GET", "/api/history", &cookie, None, None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let entries = response_json(response).await;
+    let entries = entries.as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["secret"], "HISTORY_KEY");
+    assert!(entries[0]["api_key"].is_null());
+    assert!(entries[0]["used_at"].as_i64().unwrap() > 0);
+}
+
+#[tokio::test]
+async fn owner_password_change_rejects_wrong_current_and_weak_new() {
+    let state = UiState::new(test_app(), 8787);
+    let old_hash = clavely::access::hash_owner_password("initial-password-123").unwrap();
+    state
+        .app
+        .lock()
+        .await
+        .vault
+        .set_owner_password_hash(&old_hash)
+        .unwrap();
+    let (cookie, csrf) = auth_cookie(&state).await;
+
+    let wrong = tower::ServiceExt::oneshot(
+        router(state.clone()),
+        api_request(
+            "POST",
+            "/api/owner/password",
+            &cookie,
+            Some(&csrf),
+            Some(
+                r#"{"current_password":"wrong-password-123","new_password":"replacement-password-456"}"#,
+            ),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(wrong.status(), StatusCode::FORBIDDEN);
+
+    let weak = tower::ServiceExt::oneshot(
+        router(state.clone()),
+        api_request(
+            "POST",
+            "/api/owner/password",
+            &cookie,
+            Some(&csrf),
+            Some(r#"{"current_password":"initial-password-123","new_password":"short"}"#),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(weak.status(), StatusCode::BAD_REQUEST);
+
+    let changed = tower::ServiceExt::oneshot(
+        router(state.clone()),
+        api_request(
+            "POST",
+            "/api/owner/password",
+            &cookie,
+            Some(&csrf),
+            Some(
+                r#"{"current_password":"initial-password-123","new_password":"replacement-password-456"}"#,
+            ),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(changed.status(), StatusCode::NO_CONTENT);
+    let body = axum::body::to_bytes(changed.into_body(), 1024)
+        .await
+        .unwrap();
+    assert!(body.is_empty());
+
+    let new_hash = state
+        .app
+        .lock()
+        .await
+        .vault
+        .owner_password_hash()
+        .unwrap()
+        .unwrap();
+    assert!(clavely::access::verify_owner_password(
+        &new_hash,
+        "replacement-password-456"
+    ));
+}
+
+#[tokio::test]
+async fn create_key_without_csrf_is_forbidden() {
+    let state = UiState::new(test_app(), 8787);
+    let (cookie, _csrf) = auth_cookie(&state).await;
+    let response = tower::ServiceExt::oneshot(
+        router(state),
+        api_request(
+            "POST",
+            "/api/keys",
+            &cookie,
+            None,
+            Some(r#"{"name":"agent","folders":["work"]}"#),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(response.headers().get("cache-control").unwrap(), "no-store");
+}
+
+#[tokio::test]
 async fn oversized_secret_body_is_rejected() {
     let state = UiState::new(test_app(), 8787);
     let (cookie, csrf) = auth_cookie(&state).await;

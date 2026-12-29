@@ -10,7 +10,7 @@ use axum::http::header::{
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use zeroize::Zeroizing;
 
@@ -150,6 +150,13 @@ pub fn router(state: Arc<UiState>) -> Router {
             get(get_secret).patch(update_secret).delete(delete_secret),
         )
         .route("/api/folders", get(list_folders))
+        .route("/api/keys", get(list_keys).post(create_key))
+        .route("/api/keys/{name}", axum::routing::delete(delete_key))
+        .route("/api/keys/{name}/grant", post(grant_key))
+        .route("/api/keys/{name}/revoke", post(revoke_key))
+        .route("/api/keys/{name}/rotate", post(rotate_key))
+        .route("/api/history", get(list_history))
+        .route("/api/owner/password", post(change_owner_password))
         .fallback(static_handler)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(middleware::from_fn_with_state(
@@ -288,6 +295,34 @@ struct ListSecretsQuery {
     folder: Option<String>,
 }
 
+#[derive(serde::Deserialize)]
+pub struct KeyBody {
+    pub name: String,
+    #[serde(default)]
+    pub secrets: Vec<String>,
+    #[serde(default)]
+    pub folders: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct GrantBody {
+    #[serde(default)]
+    pub secrets: Vec<String>,
+    #[serde(default)]
+    pub folders: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct PasswordBody {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+#[derive(serde::Deserialize)]
+struct HistoryQuery {
+    secret: Option<String>,
+}
+
 async fn list_secrets(
     State(state): State<Arc<UiState>>,
     headers: HeaderMap,
@@ -388,6 +423,114 @@ async fn list_folders(
     let app = state.app.lock().await;
     let folders = app.vault.folders()?;
     Ok((StatusCode::OK, Json(folders)).into_response())
+}
+
+async fn list_keys(
+    State(state): State<Arc<UiState>>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    require_session(&state, &headers).await?;
+    let app = state.app.lock().await;
+    let keys = app.vault.key_list()?;
+    Ok((StatusCode::OK, Json(keys)).into_response())
+}
+
+async fn create_key(
+    State(state): State<Arc<UiState>>,
+    headers: HeaderMap,
+    request: Request,
+) -> Result<Response, ApiError> {
+    require_mutation(&state, &headers).await?;
+    let KeyBody {
+        name,
+        secrets,
+        folders,
+    } = json_body(request).await?;
+    let app = state.app.lock().await;
+    let (key, token) = service::create_key(&app, &name, &secrets, &folders)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::json!({ "key": key, "token": token })),
+    )
+        .into_response())
+}
+
+async fn grant_key(
+    State(state): State<Arc<UiState>>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    request: Request,
+) -> Result<Response, ApiError> {
+    require_mutation(&state, &headers).await?;
+    let GrantBody { secrets, folders } = json_body(request).await?;
+    let app = state.app.lock().await;
+    let key = service::grant_key(&app, &name, &secrets, &folders)?;
+    Ok((StatusCode::OK, Json(key)).into_response())
+}
+
+async fn revoke_key(
+    State(state): State<Arc<UiState>>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    request: Request,
+) -> Result<Response, ApiError> {
+    require_mutation(&state, &headers).await?;
+    let GrantBody { secrets, folders } = json_body(request).await?;
+    let app = state.app.lock().await;
+    let key = service::revoke_key(&app, &name, &secrets, &folders)?;
+    Ok((StatusCode::OK, Json(key)).into_response())
+}
+
+async fn rotate_key(
+    State(state): State<Arc<UiState>>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    require_mutation(&state, &headers).await?;
+    let app = state.app.lock().await;
+    let (key, token) = service::rotate_key(&app, &name)?;
+    Ok((
+        StatusCode::OK,
+        Json(serde_json::json!({ "key": key, "token": token })),
+    )
+        .into_response())
+}
+
+async fn delete_key(
+    State(state): State<Arc<UiState>>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    require_mutation(&state, &headers).await?;
+    let app = state.app.lock().await;
+    service::delete_key(&app, &name)?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn list_history(
+    State(state): State<Arc<UiState>>,
+    headers: HeaderMap,
+    Query(query): Query<HistoryQuery>,
+) -> Result<Response, ApiError> {
+    require_session(&state, &headers).await?;
+    let app = state.app.lock().await;
+    let entries = app.vault.usage_history(query.secret.as_deref())?;
+    Ok((StatusCode::OK, Json(entries)).into_response())
+}
+
+async fn change_owner_password(
+    State(state): State<Arc<UiState>>,
+    headers: HeaderMap,
+    request: Request,
+) -> Result<Response, ApiError> {
+    require_mutation(&state, &headers).await?;
+    let PasswordBody {
+        current_password,
+        new_password,
+    } = json_body(request).await?;
+    let app = state.app.lock().await;
+    service::change_owner_password(&app, &current_password, &new_password)?;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 async fn session_handler(State(state): State<Arc<UiState>>, headers: HeaderMap) -> Response {
