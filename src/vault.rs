@@ -563,6 +563,12 @@ impl Vault {
         f: impl FnOnce(&Connection) -> Result<T, VaultError>,
     ) -> Result<T, VaultError> {
         self.conn.execute_batch("BEGIN IMMEDIATE;")?;
+        if let Some(key) = self.metadata_mac_key.as_ref() {
+            if let Err(error) = self.verify_metadata_mac_with_key(key) {
+                let _ = self.conn.execute_batch("ROLLBACK;");
+                return Err(error);
+            }
+        }
         match f(&self.conn) {
             Ok(value) => {
                 if let Some(key) = self.metadata_mac_key.as_ref() {
@@ -583,7 +589,11 @@ impl Vault {
 
     pub fn verify_metadata_mac(&self, master: &Cipher) -> Result<(), VaultError> {
         let key = metadata_mac_key(master);
-        let expected = compute_metadata_mac(&self.conn, &key)?;
+        self.verify_metadata_mac_with_key(&key)
+    }
+
+    fn verify_metadata_mac_with_key(&self, key: &[u8; 32]) -> Result<(), VaultError> {
+        let expected = compute_metadata_mac(&self.conn, key)?;
         let stored: Option<String> = self
             .conn
             .query_row(

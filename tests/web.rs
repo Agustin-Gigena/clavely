@@ -294,6 +294,54 @@ async fn oversized_owner_password_is_rejected() {
 }
 
 #[tokio::test]
+async fn tampered_owner_hash_cannot_create_a_web_session() {
+    let (dir, state, master) = mac_test_state();
+    let owner_hash = clavely::access::hash_owner_password("owner-test-password-123").unwrap();
+    state
+        .app
+        .lock()
+        .await
+        .vault
+        .set_owner_password_hash(&owner_hash)
+        .unwrap();
+    let forged_hash = clavely::access::hash_owner_password("attacker-password-123").unwrap();
+    let db = dir.path().join("vault.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute(
+        "UPDATE settings SET value = ?1 WHERE key = 'owner_password_hash'",
+        [forged_hash],
+    )
+    .unwrap();
+    drop(conn);
+    assert!(state
+        .app
+        .lock()
+        .await
+        .vault
+        .verify_metadata_mac(&master)
+        .is_err());
+
+    let response = tower::ServiceExt::oneshot(
+        router(state),
+        Request::builder()
+            .method("POST")
+            .uri("/api/session")
+            .header("host", "127.0.0.1:8787")
+            .header("origin", "http://127.0.0.1:8787")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"owner_password":"attacker-password-123"}"#))
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&body).contains("session_token"));
+}
+
+#[tokio::test]
 async fn foreign_host_is_rejected_with_security_headers() {
     let state = UiState::new(test_app(), 8787);
     let response = tower::ServiceExt::oneshot(

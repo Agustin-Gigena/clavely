@@ -128,6 +128,34 @@ fn service_manages_keys_and_owner_password() {
 }
 
 #[test]
+fn tampered_metadata_blocks_writes_without_laundering() {
+    let (dir, app, verifier) = mac_app();
+    let owner_hash = access::hash_owner_password("owner-password-123").unwrap();
+    app.vault.set_owner_password_hash(&owner_hash).unwrap();
+    let forged_hash = access::hash_owner_password("attacker-password-123").unwrap();
+    let db = dir.path().join("vault.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute(
+        "UPDATE settings SET value = ?1 WHERE key = 'owner_password_hash'",
+        [forged_hash],
+    )
+    .unwrap();
+    drop(conn);
+    assert!(set_secret(
+        &app,
+        SetSecretInput {
+            name: "API_KEY".into(),
+            description: None,
+            approval: None,
+            folder: None,
+            source: SecretSourceInput::Local(Zeroizing::new("secret".into())),
+        },
+    )
+    .is_err());
+    assert!(app.vault.verify_metadata_mac(&verifier).is_err());
+}
+
+#[test]
 fn service_mutations_preserve_metadata_mac() {
     let (_dir, app, verifier) = mac_app();
     assert_metadata_mac(&app, &verifier);
