@@ -250,6 +250,7 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo test
 cargo test --features test-keyring
 node --check npm/clavely/bin/clavely.js
+node --check scripts/prepare-npm-package.js
 node --check scripts/set-npm-version.js
 ```
 
@@ -259,7 +260,7 @@ The frontend is embedded at compile time from `web/dist`; run `npm --prefix web 
 
 The release workflow publishes with npm Trusted Publishing (OIDC) from GitHub Actions: the `publish` job has `id-token: write`, runs on Node 24, installs pinned npm 11.21.3 with `--ignore-scripts`, verifies that the tag commit is an ancestor of `origin/main`, and pins all third-party Actions to full commit SHAs. It does not use an `NPM_TOKEN` secret or `NODE_AUTH_TOKEN`; the repository must be public.
 
-Published package: `clavely` (unscoped, one Trusted Publisher). The tarball contains the Node shim (`bin/clavely.js`) and the five prebuilt binaries under `bin/<platform>/` (`linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `win32-x64`); the shim selects the host binary.
+Published package: `clavely` (unscoped, one Trusted Publisher). The tarball contains the README, MIT license, Node shim (`bin/clavely.js`), and the five prebuilt binaries under `bin/<platform>/` (`linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `win32-x64`); the shim selects the host binary. `scripts/prepare-npm-package.js` copies the README with absolute documentation links and the license into `npm/clavely` before publish.
 
 #### One-time first-publish bootstrap
 
@@ -305,7 +306,7 @@ git tag -a vX.Y.Z -m "clavely vX.Y.Z"
 git push origin vX.Y.Z
 ```
 
-3. The release workflow builds the five targets, adds the binaries to `npm/clavely`, publishes the single `clavely` package with OIDC, and creates a GitHub Release with one `.tar.gz` per target. The tag must point at the commit whose `Cargo.toml` version matches the tag (the workflow verifies this) and whose `release.yml` contains the OIDC publish steps; re-run the workflow from the Actions tab if needed.
+3. The release workflow builds the five targets, adds the README, license, and binaries to `npm/clavely`, publishes the single `clavely` package with OIDC, and creates a GitHub Release with one `.tar.gz` per target. The tag must point at the commit whose `Cargo.toml` version matches the tag (the workflow verifies this) and whose `release.yml` contains the OIDC publish steps; re-run the workflow from the Actions tab if needed.
 
 ## Roadmap
 

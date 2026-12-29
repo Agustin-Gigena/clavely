@@ -34,4 +34,5 @@ jobs:
       - name: Node syntax checks
         run: |
           node --check npm/clavely/bin/clavely.js
+          node --check scripts/prepare-npm-package.js
           node --check scripts/set-npm-version.js

@@ -2,6 +2,13 @@
 
 All notable changes to clavely are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/). While on 0.x, MINOR increments cover features and breaking changes.
 
+## [0.6.4] - 2026-12-29
+
+### Fixed
+
+- The npm tarball now includes the README and MIT license, with absolute links to repository docs and assets, and adds author, homepage, bugs, and keyword metadata to `package.json`.
+- Removed the release URL string from the npm shim error message to clear Socket's `urlStrings` alert.
+
 ## [0.6.3] - 2026-12-29
 
 ### Changed

@@ -5,3 +5,5 @@ web/dist/
 web/node_modules/
 .superpowers/
 docs/superpowers/
+npm/clavely/LICENSE
+npm/clavely/README.md

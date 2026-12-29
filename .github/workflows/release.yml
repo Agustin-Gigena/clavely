@@ -124,6 +124,8 @@ jobs:
           fi
       - name: Set npm package version
         run: node scripts/set-npm-version.js "${GITHUB_REF_NAME#v}"
+      - name: Prepare npm package README and license
+        run: node scripts/prepare-npm-package.js
       - name: Add prebuilt binaries to npm package
         run: |
           set -euo pipefail

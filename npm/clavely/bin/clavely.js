@@ -9,7 +9,7 @@ const binPath = path.join(__dirname, platform, exeName);
 
 if (!fs.existsSync(binPath)) {
   console.error(
-    `clavely: no prebuilt binary for ${platform}. Install a release tarball from https://github.com/Agustin-Gigena/clavely/releases.`
+    `clavely: no prebuilt binary for ${platform}. Install the matching release tarball for your platform from the clavely GitHub releases page.`
   );
   process.exit(2);
 }
