@@ -157,6 +157,41 @@ fn v2_local_secret_migrates_to_per_secret_dek_on_open() {
 }
 
 #[test]
+fn downgraded_vault_with_v3_artifacts_fails_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let store = FakeStore(Mutex::new(None));
+    let app = App::init(&home, &store).unwrap();
+    let dek = Cipher::generate();
+    let blob = dek.encrypt("API_KEY", "secret-value").unwrap();
+    let owner_wrap = app
+        .cipher
+        .wrap_key(&owner_wrap_context("API_KEY"), &dek.key_bytes())
+        .unwrap();
+    app.vault
+        .upsert(&NewSecret {
+            name: "API_KEY".into(),
+            description: "demo".into(),
+            approval: Approval::Ask,
+            value: SecretValue::Local(blob),
+        })
+        .unwrap();
+    app.vault.set_secret_key("API_KEY", &owner_wrap).unwrap();
+    drop(app);
+    {
+        let conn = rusqlite::Connection::open(db_path(&home)).unwrap();
+        conn.execute("DELETE FROM settings WHERE key = 'metadata_mac'", [])
+            .unwrap();
+        conn.execute(
+            "UPDATE settings SET value = '2' WHERE key = 'schema_version'",
+            [],
+        )
+        .unwrap();
+    }
+    assert!(App::open(&home, &store).is_err());
+}
+
+#[test]
 fn tampered_policy_metadata_fails_owner_open() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");

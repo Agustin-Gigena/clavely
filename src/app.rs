@@ -83,7 +83,7 @@ impl App {
         let vault = Vault::open_with_master(&db, &cipher)?;
         vault.verify_metadata_mac(&cipher)?;
         vault.migrate_encryption(&cipher)?;
-        vault.seal_metadata_mac(&cipher)?;
+        vault.seal_metadata_mac_after_migration(&cipher)?;
         Ok(Self { vault, cipher })
     }
 }

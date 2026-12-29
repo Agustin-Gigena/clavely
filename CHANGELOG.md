@@ -14,7 +14,7 @@ All notable changes to clavely are documented here. Format follows [Keep a Chang
 
 - The web server binds only to `127.0.0.1` and enforces loopback `Host` checks, an owner-password login over loopback with per-process failure backoff and a password length cap, an in-memory `X-Clavely-Session` header (no ambient cookies), CSRF tokens and matching `Origin` on mutations, a strict Content-Security-Policy, and `no-store` API responses. No session bootstrap token is placed in browser URLs, process arguments, or logs.
 - Secret values are passed only into the shared owner mutation path from the create/replace handler; metadata responses and list endpoints never include values or API key tokens/hashes.
-- The long-lived web console re-verifies the metadata MAC before trusting the owner password hash or refreshing metadata MAC after a write, so tampering while the server is running cannot be laundered into a session or accepted write.
+- The long-lived web console re-verifies the metadata MAC before trusting the owner password hash or refreshing metadata MAC after a write, and verifies the MAC and owner hash in one read transaction. Owner open rejects a missing MAC for schema v4 or vaults containing v3 artifacts, so downgrade-and-reseal tampering is refused while pre-v3 legacy migration remains available.
 
 ### Changed
 

@@ -614,6 +614,46 @@ impl Vault {
         self.verify_metadata_mac_with_key(&key, true)
     }
 
+    pub fn verified_owner_login_data(
+        &self,
+        master: &Cipher,
+    ) -> Result<(Settings, Option<String>), VaultError> {
+        self.conn.execute_batch("BEGIN;")?;
+        let result = (|| {
+            self.verify_metadata_mac_required(master)?;
+            Ok((self.settings()?, self.owner_password_hash()?))
+        })();
+        match result {
+            Ok(data) => {
+                self.conn.execute_batch("COMMIT;")?;
+                Ok(data)
+            }
+            Err(error) => {
+                let _ = self.conn.execute_batch("ROLLBACK;");
+                Err(error)
+            }
+        }
+    }
+
+    fn has_v3_artifacts(&self) -> Result<bool, VaultError> {
+        let secret_keys: i64 =
+            self.conn
+                .query_row("SELECT EXISTS(SELECT 1 FROM secret_keys)", [], |row| {
+                    row.get(0)
+                })?;
+        let public_keys: i64 = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM api_keys WHERE public_key IS NOT NULL)",
+            [],
+            |row| row.get(0),
+        )?;
+        let wraps: i64 = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM api_key_secret_wraps)",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(secret_keys != 0 || public_keys != 0 || wraps != 0)
+    }
+
     fn verify_metadata_mac_with_key(
         &self,
         key: &[u8; 32],
@@ -636,12 +676,29 @@ impl Vault {
                 }
                 Ok(())
             }
-            None if require_sealed || self.schema_version()? >= 4 => Err(VaultError::Corrupt),
+            None if require_sealed || self.schema_version()? >= 4 || self.has_v3_artifacts()? => {
+                Err(VaultError::Corrupt)
+            }
             None => Ok(()),
         }
     }
 
     pub fn seal_metadata_mac(&self, master: &Cipher) -> Result<(), VaultError> {
+        self.seal_metadata_mac_inner(master, false)
+    }
+
+    pub(crate) fn seal_metadata_mac_after_migration(
+        &self,
+        master: &Cipher,
+    ) -> Result<(), VaultError> {
+        self.seal_metadata_mac_inner(master, true)
+    }
+
+    fn seal_metadata_mac_inner(
+        &self,
+        master: &Cipher,
+        allow_missing_for_migration: bool,
+    ) -> Result<(), VaultError> {
         let key = metadata_mac_key(master);
         let expected = compute_metadata_mac(&self.conn, &key)?;
         let stored: Option<String> = self
@@ -655,6 +712,12 @@ impl Vault {
         let expected_hex = hex::encode(expected);
         if self.schema_version()? >= 4 && stored.as_deref() == Some(expected_hex.as_str()) {
             return Ok(());
+        }
+        if stored.is_none()
+            && !allow_missing_for_migration
+            && (self.schema_version()? >= 4 || self.has_v3_artifacts()?)
+        {
+            return Err(VaultError::Corrupt);
         }
         self.conn.execute_batch("BEGIN IMMEDIATE;")?;
         let result = (|| {

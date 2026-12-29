@@ -579,10 +579,7 @@ async fn login_handler(
     let owner_password = Zeroizing::new(owner_password);
     let (settings, hash) = {
         let app = state.app.lock().await;
-        app.vault.verify_metadata_mac_required(&app.cipher)?;
-        let settings = app.vault.settings()?;
-        let hash = app.vault.owner_password_hash()?;
-        (settings, hash)
+        app.vault.verified_owner_login_data(&app.cipher)?
     };
     let Some(hash) = hash else {
         return Err(ApiError::new(
