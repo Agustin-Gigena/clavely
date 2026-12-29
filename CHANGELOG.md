@@ -2,6 +2,12 @@
 
 All notable changes to clavely are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/). While on 0.x, MINOR increments cover features and breaking changes.
 
+## [0.6.2] - 2026-12-29
+
+### Changed
+
+- API key create, grant, and revoke forms select secrets and folders from the vault's available options instead of free-text inputs. Folders and subfolders render as a nested tree; selecting a folder still covers its subfolders, and Root covers every folder.
+
 ## [0.6.1] - 2026-12-29
 
 ### Fixed

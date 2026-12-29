@@ -1,9 +1,19 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { createKey, deleteKey, grantKey, listKeys, revokeKey, rotateKey } from "../api/client";
-import type { ApiKeySummary, GrantInput } from "../api/types";
+import {
+  createKey,
+  deleteKey,
+  getFolders,
+  grantKey,
+  listKeys,
+  revokeKey,
+  rotateKey,
+} from "../api/client";
+import type { ApiKeySummary, FolderSummary, GrantInput } from "../api/types";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { PageHeader } from "../components/PageHeader";
 import { TokenModal } from "../components/TokenModal";
+import { buildFolderTree } from "../folderTree";
+import type { FolderNode } from "../folderTree";
 
 interface ScopeState {
   secrets: string[];
@@ -12,6 +22,11 @@ interface ScopeState {
 
 interface CreateState extends ScopeState {
   name: string;
+}
+
+interface SecretOption {
+  name: string;
+  folder: string;
 }
 
 function describeError(error: unknown, nextStep: string): string {
@@ -30,18 +45,45 @@ function displayFolder(folder: string): string {
 }
 
 function emptyScope(): ScopeState {
-  return { secrets: [""], folders: [""] };
+  return { secrets: [], folders: [] };
 }
 
 function emptyCreate(): CreateState {
-  return { name: "", secrets: [""], folders: [""] };
+  return { name: "", secrets: [], folders: [] };
 }
 
 function normalizeScope(scope: ScopeState): GrantInput | null {
-  const secrets = scope.secrets.map((value) => value.trim()).filter((value) => value !== "");
-  const folders = scope.folders.map((value) => value.trim()).filter((value) => value !== "");
+  const secrets = Array.from(new Set(scope.secrets));
+  const folders = Array.from(new Set(scope.folders));
   if (secrets.length === 0 && folders.length === 0) return null;
   return { secrets, folders };
+}
+
+function secretOptions(summaries: FolderSummary[], extra: string[] = []): SecretOption[] {
+  const byName = new Map<string, string>();
+  summaries.forEach((summary) => {
+    summary.secrets.forEach((name) => byName.set(name, summary.folder));
+  });
+  extra.forEach((name) => {
+    if (!byName.has(name)) byName.set(name, "");
+  });
+  return Array.from(byName, ([name, folder]) => ({ name, folder })).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  );
+}
+
+function withExtraFolders(summaries: FolderSummary[], extra: string[]): FolderSummary[] {
+  const known = new Set(summaries.map((summary) => summary.folder));
+  const missing = extra.filter((folder) => !known.has(folder));
+  return missing.length === 0
+    ? summaries
+    : [...summaries, ...missing.map((folder) => ({ folder, secrets: [] }))];
+}
+
+function toggleValue(values: string[], value: string): string[] {
+  return values.includes(value)
+    ? values.filter((item) => item !== value)
+    : [...values, value];
 }
 
 function upsertKey(list: ApiKeySummary[], key: ApiKeySummary): ApiKeySummary[] {
@@ -51,92 +93,127 @@ function upsertKey(list: ApiKeySummary[], key: ApiKeySummary): ApiKeySummary[] {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function ScopeFields({
-  idPrefix,
+function FolderTreeOptions({
+  node,
   context,
-  secrets,
-  folders,
+  selected,
+  disabled,
+  onToggle,
+}: {
+  node: FolderNode;
+  context: string;
+  selected: string[];
+  disabled: boolean;
+  onToggle: (folder: string) => void;
+}) {
+  const path = node.folder === "" ? "Root" : node.folder;
+  return (
+    <li class="scope-tree-node">
+      <label class="scope-option">
+        <input
+          type="checkbox"
+          checked={selected.includes(node.folder)}
+          disabled={disabled}
+          aria-label={`${context} folder ${path}`}
+          onChange={() => onToggle(node.folder)}
+        />
+        <span class="scope-option-label">{node.label}</span>
+      </label>
+      {node.children.length > 0 && (
+        <ul class="scope-tree">
+          {node.children.map((child) => (
+            <FolderTreeOptions
+              key={child.folder}
+              node={child}
+              context={context}
+              selected={selected}
+              disabled={disabled}
+              onToggle={onToggle}
+            />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+function ScopeFields({
+  context,
+  selectedSecrets,
+  selectedFolders,
+  availableSecrets,
+  availableFolders,
   disabled,
   onChange,
 }: {
-  idPrefix: string;
   context: string;
-  secrets: string[];
-  folders: string[];
+  selectedSecrets: string[];
+  selectedFolders: string[];
+  availableSecrets: SecretOption[];
+  availableFolders: FolderSummary[];
   disabled: boolean;
   onChange: (next: ScopeState) => void;
 }) {
-  const renderGroup = (kind: "secret" | "folder") => {
-    const values = kind === "secret" ? secrets : folders;
-    const title = kind === "secret" ? "Secrets" : "Folders";
-    const singular = kind === "secret" ? "Secret" : "Folder";
-
-    const update = (index: number, value: string) => {
-      const next = values.map((item, current) => (current === index ? value : item));
-      onChange(kind === "secret" ? { secrets: next, folders } : { secrets, folders: next });
-    };
-    const remove = (index: number) => {
-      const next = values.filter((_, current) => current !== index);
-      onChange(kind === "secret" ? { secrets: next, folders } : { secrets, folders: next });
-    };
-    const add = () => {
-      const next = [...values, ""];
-      onChange(kind === "secret" ? { secrets: next, folders } : { secrets, folders: next });
-    };
-
-    return (
-      <fieldset class="scope-group">
-        <legend>{title}</legend>
-        {values.length === 0 ? (
-          <p class="hint">No {title.toLowerCase()} added.</p>
-        ) : (
-          <div class="scope-list">
-            {values.map((value, index) => (
-              <div class="scope-row" key={index}>
-                <div class="field">
-                  <label for={`${idPrefix}-${kind}-${index}`}>
-                    {context} {singular.toLowerCase()} {index + 1}
-                  </label>
-                  <input
-                    id={`${idPrefix}-${kind}-${index}`}
-                    type="text"
-                    value={value}
-                    disabled={disabled}
-                    onInput={(event) => update(index, event.currentTarget.value)}
-                  />
-                </div>
-                <button
-                  type="button"
-                  class="btn btn-ghost"
-                  onClick={() => remove(index)}
-                  disabled={disabled}
-                  aria-label={`Remove ${context.toLowerCase()} ${singular.toLowerCase()} ${index + 1}`}
-                >
-                  Remove
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        <div class="form-actions">
-          <button type="button" class="btn" onClick={add} disabled={disabled}>
-            Add {singular.toLowerCase()}
-          </button>
-        </div>
-      </fieldset>
-    );
+  const folderTree = buildFolderTree(availableFolders);
+  const toggleSecret = (name: string) => {
+    onChange({
+      secrets: toggleValue(selectedSecrets, name),
+      folders: selectedFolders,
+    });
+  };
+  const toggleFolder = (folder: string) => {
+    onChange({
+      secrets: selectedSecrets,
+      folders: toggleValue(selectedFolders, folder),
+    });
   };
 
   return (
     <div class="scope-fields">
-      {renderGroup("secret")}
-      {renderGroup("folder")}
+      <fieldset class="scope-group">
+        <legend>Secrets</legend>
+        {availableSecrets.length === 0 ? (
+          <p class="hint">No secrets available yet. Create a secret first.</p>
+        ) : (
+          <div class="scope-options">
+            {availableSecrets.map((secret) => (
+              <label class="scope-option" key={secret.name}>
+                <input
+                  type="checkbox"
+                  checked={selectedSecrets.includes(secret.name)}
+                  disabled={disabled}
+                  aria-label={`${context} secret ${secret.name}`}
+                  onChange={() => toggleSecret(secret.name)}
+                />
+                <span class="scope-option-label">{secret.name}</span>
+                {secret.folder !== "" && (
+                  <span class="scope-option-meta">{secret.folder}</span>
+                )}
+              </label>
+            ))}
+          </div>
+        )}
+      </fieldset>
+      <fieldset class="scope-group">
+        <legend>Folders</legend>
+        <ul class="scope-tree scope-tree-root">
+          <FolderTreeOptions
+            node={folderTree}
+            context={context}
+            selected={selectedFolders}
+            disabled={disabled}
+            onToggle={toggleFolder}
+          />
+        </ul>
+        <p class="hint">Granting a folder includes its subfolders; Root covers every folder.</p>
+      </fieldset>
     </div>
   );
 }
 
 export function ApiKeysPage() {
   const [keys, setKeys] = useState<ApiKeySummary[] | null>(null);
+  const [folders, setFolders] = useState<FolderSummary[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -162,9 +239,11 @@ export function ApiKeysPage() {
   useEffect(() => {
     let active = true;
     setLoadError(null);
-    listKeys().then(
-      (keyList) => {
-        if (active) setKeys(keyList);
+    Promise.all([listKeys(), getFolders()]).then(
+      ([keyList, folderList]) => {
+        if (!active) return;
+        setKeys(keyList);
+        setFolders(folderList);
       },
       (loadFailure: unknown) => {
         if (active) setLoadError(describeError(loadFailure, "Check the server and try again."));
@@ -180,6 +259,10 @@ export function ApiKeysPage() {
   }, [createOpen]);
 
   const selected = keys?.find((key) => key.name === selectedName) ?? null;
+  const catalogFolders = folders ?? [];
+  const availableSecrets = secretOptions(catalogFolders);
+  const revokeSecrets = secretOptions(catalogFolders, selected?.secrets ?? []);
+  const revokeFolders = withExtraFolders(catalogFolders, selected?.folders ?? []);
 
   const selectKey = (key: ApiKeySummary) => {
     if (busy) return;
@@ -249,7 +332,7 @@ export function ApiKeysPage() {
     }
     const scope = normalizeScope(createForm);
     if (!scope) {
-      setCreateError("Add at least one secret or folder grant. Enter a grant and try again.");
+      setCreateError("Select at least one secret or folder and try again.");
       return;
     }
     setBusy(true);
@@ -281,7 +364,7 @@ export function ApiKeysPage() {
     if (!selected || busy) return;
     const scope = normalizeScope(grantForm);
     if (!scope) {
-      setError("Add at least one secret or folder grant. Enter a grant and try again.");
+      setError("Select at least one secret or folder and try again.");
       return;
     }
     setBusy(true);
@@ -304,7 +387,7 @@ export function ApiKeysPage() {
     if (!selected || busy) return;
     const scope = normalizeScope(revokeForm);
     if (!scope) {
-      setError("Add at least one secret or folder grant. Enter a grant and try again.");
+      setError("Select at least one secret or folder and try again.");
       return;
     }
     setBusy(true);
@@ -498,10 +581,11 @@ export function ApiKeysPage() {
                 <form class="form" onSubmit={submitGrant} aria-labelledby="grant-title">
                   <h3 id="grant-title">Grant access</h3>
                   <ScopeFields
-                    idPrefix="grant"
                     context="Grant"
-                    secrets={grantForm.secrets}
-                    folders={grantForm.folders}
+                    selectedSecrets={grantForm.secrets}
+                    selectedFolders={grantForm.folders}
+                    availableSecrets={availableSecrets}
+                    availableFolders={catalogFolders}
                     disabled={busy}
                     onChange={setGrantForm}
                   />
@@ -515,10 +599,11 @@ export function ApiKeysPage() {
                 <form class="form" onSubmit={submitRevoke} aria-labelledby="revoke-title">
                   <h3 id="revoke-title">Revoke access</h3>
                   <ScopeFields
-                    idPrefix="revoke"
                     context="Revoke"
-                    secrets={revokeForm.secrets}
-                    folders={revokeForm.folders}
+                    selectedSecrets={revokeForm.secrets}
+                    selectedFolders={revokeForm.folders}
+                    availableSecrets={revokeSecrets}
+                    availableFolders={revokeFolders}
                     disabled={busy}
                     onChange={setRevokeForm}
                   />
@@ -584,14 +669,14 @@ export function ApiKeysPage() {
                 />
               </div>
               <ScopeFields
-                idPrefix="create"
                 context="New key"
-                secrets={createForm.secrets}
-                folders={createForm.folders}
+                selectedSecrets={createForm.secrets}
+                selectedFolders={createForm.folders}
+                availableSecrets={availableSecrets}
+                availableFolders={catalogFolders}
                 disabled={busy}
                 onChange={(next) => setCreateForm((previous) => ({ ...previous, ...next }))}
               />
-              <p class="hint">Use / for the root folder grant.</p>
               {createError && (
                 <p class="error-banner" role="alert">
                   {createError}

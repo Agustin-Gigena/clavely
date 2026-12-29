@@ -1,10 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type { ApiKeySummary } from "../api/types";
+import type { ApiKeySummary, FolderSummary } from "../api/types";
 import { ApiKeysPage } from "./ApiKeysPage";
 
 const api = vi.hoisted(() => ({
   listKeys: vi.fn(),
+  getFolders: vi.fn(),
   createKey: vi.fn(),
   grantKey: vi.fn(),
   revokeKey: vi.fn(),
@@ -24,10 +25,17 @@ function keySummary(overrides: Partial<ApiKeySummary> = {}): ApiKeySummary {
   };
 }
 
+const folderSummaries: FolderSummary[] = [
+  { folder: "", secrets: ["root-secret"] },
+  { folder: "ai", secrets: ["openai", "github"] },
+  { folder: "ai/models", secrets: ["anthropic"] },
+];
+
 let writeText = vi.fn();
 
 beforeEach(() => {
   api.listKeys.mockReset().mockResolvedValue([keySummary()]);
+  api.getFolders.mockReset().mockResolvedValue(folderSummaries);
   api.createKey.mockReset();
   api.grantKey.mockReset();
   api.revokeKey.mockReset();
@@ -68,14 +76,9 @@ describe("ApiKeysPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "New key" }));
     fireEvent.input(screen.getByLabelText("Key name"), { target: { value: "ci" } });
-    fireEvent.input(screen.getByLabelText("New key secret 1"), {
-      target: { value: "openai" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Add secret" }));
-    fireEvent.input(screen.getByLabelText("New key secret 2"), {
-      target: { value: "github" },
-    });
-    fireEvent.input(screen.getByLabelText("New key folder 1"), { target: { value: "ai" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "New key secret openai" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "New key secret github" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "New key folder ai" }));
     fireEvent.click(screen.getByRole("button", { name: "Create key" }));
 
     await waitFor(() =>
@@ -160,16 +163,14 @@ describe("ApiKeysPage", () => {
     expect(screen.getByText(/No API keys yet/i)).toBeTruthy();
   });
 
-  test("grant and revoke submit trimmed grants and update the selected key", async () => {
+  test("grant and revoke select options and update the selected key", async () => {
     api.grantKey.mockResolvedValue(keySummary({ secrets: ["openai", "github"] }));
     api.revokeKey.mockResolvedValue(keySummary({ secrets: ["openai"] }));
 
     render(<ApiKeysPage />);
 
     fireEvent.click(await screen.findByRole("button", { name: "agent" }));
-    fireEvent.input(screen.getByLabelText("Grant secret 1"), {
-      target: { value: " github " },
-    });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Grant secret github" }));
     fireEvent.click(screen.getByRole("button", { name: "Grant access" }));
 
     await waitFor(() =>
@@ -177,14 +178,52 @@ describe("ApiKeysPage", () => {
     );
     await waitFor(() => expect(screen.getByText("Secrets: openai, github")).toBeTruthy());
 
-    fireEvent.input(screen.getByLabelText("Revoke secret 1"), {
-      target: { value: "github" },
-    });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Revoke secret github" }));
     fireEvent.click(screen.getByRole("button", { name: "Revoke access" }));
 
     await waitFor(() =>
       expect(api.revokeKey).toHaveBeenCalledWith("agent", { secrets: ["github"], folders: [] })
     );
     await waitFor(() => expect(screen.getByText("Secrets: openai")).toBeTruthy());
+  });
+
+  test("renders folders and subfolders as a selectable tree", async () => {
+    const token = `clv_${"d".repeat(64)}`;
+    api.createKey.mockResolvedValue({
+      key: keySummary({ name: "nested", secrets: ["openai"], folders: ["ai", "ai/models"] }),
+      token,
+    });
+
+    render(<ApiKeysPage />);
+
+    await screen.findByRole("button", { name: "agent" });
+    fireEvent.click(screen.getByRole("button", { name: "New key" }));
+    fireEvent.input(screen.getByLabelText("Key name"), { target: { value: "nested" } });
+
+    const root = screen.getByRole("checkbox", { name: "New key folder Root" });
+    const ai = screen.getByRole("checkbox", { name: "New key folder ai" });
+    const models = screen.getByRole("checkbox", { name: "New key folder ai/models" });
+    const rootItem = root.closest("li");
+    const aiItem = ai.closest("li");
+    const modelsItem = models.closest("li");
+    expect(rootItem).not.toBeNull();
+    expect(aiItem).not.toBeNull();
+    expect(modelsItem).not.toBeNull();
+    expect(rootItem!.contains(aiItem!)).toBe(true);
+    expect(aiItem!.contains(modelsItem!)).toBe(true);
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "New key secret openai" }));
+    fireEvent.click(root);
+    fireEvent.click(ai);
+    fireEvent.click(models);
+    fireEvent.click(screen.getByRole("button", { name: "Create key" }));
+
+    await waitFor(() =>
+      expect(api.createKey).toHaveBeenCalledWith({
+        name: "nested",
+        secrets: ["openai"],
+        folders: ["", "ai", "ai/models"],
+      })
+    );
   });
 });

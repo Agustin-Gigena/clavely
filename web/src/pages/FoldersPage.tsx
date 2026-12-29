@@ -2,13 +2,8 @@ import { useEffect, useState } from "preact/hooks";
 import { getFolders } from "../api/client";
 import type { FolderSummary } from "../api/types";
 import { PageHeader } from "../components/PageHeader";
-
-interface FolderNode {
-  folder: string;
-  label: string;
-  secrets: string[];
-  children: FolderNode[];
-}
+import { buildFolderTree } from "../folderTree";
+import type { FolderNode } from "../folderTree";
 
 function describeError(error: unknown): string {
   const raw = error instanceof Error && error.message ? error.message : "Request failed";
@@ -17,36 +12,6 @@ function describeError(error: unknown): string {
 
 function folderHref(folder: string): string {
   return `/secrets?folder=${encodeURIComponent(folder)}`;
-}
-
-function buildFolderTree(summaries: FolderSummary[]): FolderNode {
-  const nodes = new Map<string, FolderNode>();
-  const ensure = (folder: string): FolderNode => {
-    const existing = nodes.get(folder);
-    if (existing) return existing;
-    const segments = folder === "" ? [] : folder.split("/");
-    const node: FolderNode = {
-      folder,
-      label: folder === "" ? "Root" : segments[segments.length - 1],
-      secrets: [],
-      children: [],
-    };
-    nodes.set(folder, node);
-    if (segments.length > 0) {
-      ensure(segments.slice(0, -1).join("/")).children.push(node);
-    }
-    return node;
-  };
-  const root = ensure("");
-  summaries.forEach((summary) => {
-    ensure(summary.folder).secrets = [...summary.secrets].sort((a, b) => a.localeCompare(b));
-  });
-  const sortChildren = (node: FolderNode) => {
-    node.children.sort((a, b) => a.label.localeCompare(b.label));
-    node.children.forEach(sortChildren);
-  };
-  sortChildren(root);
-  return root;
 }
 
 function navigateClick(
