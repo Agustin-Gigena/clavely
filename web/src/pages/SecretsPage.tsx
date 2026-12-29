@@ -34,6 +34,7 @@ interface CreateFormState {
 }
 
 interface DetailFormState {
+  name: string;
   description: string;
   folder: string;
   approval: Approval;
@@ -139,8 +140,10 @@ export function SecretsPage({ info }: { info: SessionInfo }) {
   });
 
   const selectSecret = (secret: SecretMetadata) => {
+    if (busy) return;
     setSelectedName(secret.name);
     setDetail({
+      name: secret.name,
       description: secret.description,
       folder: secret.folder,
       approval: secret.approval,
@@ -204,9 +207,7 @@ export function SecretsPage({ info }: { info: SessionInfo }) {
       setCreateForm(null);
       setNotice(`Created secret "${created.name}".`);
     } catch (createFailure) {
-      setCreateForm((previous) =>
-        previous ? { ...previous, value: "", bwRef: "" } : previous
-      );
+      setCreateForm((previous) => (previous ? { ...previous, value: "" } : previous));
       setError(describeError(createFailure, "Check the form and try again."));
     } finally {
       setBusy(false);
@@ -216,21 +217,27 @@ export function SecretsPage({ info }: { info: SessionInfo }) {
   const submitDetail = async (event: Event) => {
     event.preventDefault();
     if (!selected || !detail || busy) return;
+    const name = selected.name;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      const updated = await updateSecret(selected.name, {
+      const updated = await updateSecret(name, {
         description: detail.description,
         folder: detail.folder,
         approval: detail.approval,
       });
       setSecrets((previous) => upsertSecret(previous ?? [], updated));
-      setDetail({
-        description: updated.description,
-        folder: updated.folder,
-        approval: updated.approval,
-      });
+      setDetail((previous) =>
+        previous && previous.name === name
+          ? {
+              name: updated.name,
+              description: updated.description,
+              folder: updated.folder,
+              approval: updated.approval,
+            }
+          : previous
+      );
       setNotice(`Saved changes to "${updated.name}".`);
     } catch (updateFailure) {
       setError(describeError(updateFailure, "Adjust the fields and try again."));
@@ -264,24 +271,30 @@ export function SecretsPage({ info }: { info: SessionInfo }) {
     if (!selected || !replaceForm || busy) return;
     const source = buildSource(replaceForm);
     if (!source) return;
+    const name = selected.name;
     setBusy(true);
     setDialogError(null);
     setError(null);
     setNotice(null);
     try {
-      const updated = await createSecret({ name: selected.name, ...source });
+      const updated = await createSecret({ name, ...source });
       setSecrets((previous) => upsertSecret(previous ?? [], updated));
-      setDetail({
-        description: updated.description,
-        folder: updated.folder,
-        approval: updated.approval,
-      });
+      setDetail((previous) =>
+        previous && previous.name === name
+          ? {
+              name: updated.name,
+              description: updated.description,
+              folder: updated.folder,
+              approval: updated.approval,
+            }
+          : previous
+      );
       setReplaceForm(null);
       setConfirmReplace(false);
       setNotice(`Replaced the value for "${updated.name}".`);
     } catch (replaceFailure) {
       setConfirmReplace(false);
-      setReplaceForm((previous) => (previous ? { value: "", bwRef: "" } : previous));
+      setReplaceForm((previous) => (previous ? { ...previous, value: "" } : previous));
       setError(describeError(replaceFailure, "Enter the value again and retry."));
     } finally {
       setBusy(false);
@@ -563,6 +576,7 @@ export function SecretsPage({ info }: { info: SessionInfo }) {
                                 class="table-link"
                                 aria-pressed={selectedName === secret.name}
                                 onClick={() => selectSecret(secret)}
+                                disabled={busy}
                               >
                                 {secret.name}
                               </button>
@@ -600,6 +614,7 @@ export function SecretsPage({ info }: { info: SessionInfo }) {
                             id="detail-description"
                             type="text"
                             value={detail.description}
+                            disabled={busy}
                             onInput={(event) =>
                               setDetail((previous) =>
                                 previous
@@ -614,6 +629,7 @@ export function SecretsPage({ info }: { info: SessionInfo }) {
                           <select
                             id="detail-folder"
                             value={detail.folder}
+                            disabled={busy}
                             onChange={(event) =>
                               setDetail((previous) =>
                                 previous
@@ -634,6 +650,7 @@ export function SecretsPage({ info }: { info: SessionInfo }) {
                           <select
                             id="detail-approval"
                             value={detail.approval}
+                            disabled={busy}
                             onChange={(event) =>
                               setDetail((previous) =>
                                 previous

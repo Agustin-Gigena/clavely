@@ -130,4 +130,82 @@ describe("SecretsPage", () => {
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
+
+  test("metadata update disables selection and keeps the response scoped to that secret", async () => {
+    const second = metadata({ name: "github", description: "Git tokens", folder: "dev" });
+    api.listSecrets.mockResolvedValue([metadata(), second]);
+    let resolveUpdate: (value: SecretMetadata) => void = () => {};
+    const pending = new Promise<SecretMetadata>((resolve) => {
+      resolveUpdate = resolve;
+    });
+    api.updateSecret.mockReturnValue(pending);
+
+    render(<SecretsPage info={session} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "openai" }));
+    fireEvent.input(screen.getByLabelText("Description"), {
+      target: { value: "Local edit" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    const githubButton = screen.getByRole("button", { name: "github" }) as HTMLButtonElement;
+    expect(githubButton.disabled).toBe(true);
+    fireEvent.click(githubButton);
+    expect(screen.getByRole("heading", { name: "openai" })).toBeTruthy();
+
+    resolveUpdate(metadata({ description: "Server description" }));
+    await waitFor(() =>
+      expect((screen.getByLabelText("Description") as HTMLInputElement).value).toBe(
+        "Server description"
+      )
+    );
+    expect(screen.getByRole("heading", { name: "openai" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "github" })).toBeNull();
+  });
+
+  test("creation error keeps the Bitwarden reference and clears only the local value", async () => {
+    api.listSecrets.mockResolvedValue([]);
+    api.createSecret.mockRejectedValue(new Error("Bitwarden unavailable"));
+
+    render(<SecretsPage info={session} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "New secret" }));
+    fireEvent.input(screen.getByLabelText("Secret name"), { target: { value: "bw-secret" } });
+    fireEvent.input(screen.getByLabelText("Bitwarden reference"), {
+      target: { value: "bw:item/field" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create secret" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Bitwarden unavailable");
+    expect((screen.getByLabelText("Bitwarden reference") as HTMLInputElement).value).toBe(
+      "bw:item/field"
+    );
+    expect((screen.getByLabelText("Secret value") as HTMLInputElement).value).toBe("");
+  });
+
+  test("confirmation dialog focuses cancel, traps Tab, closes on Escape, and restores focus", async () => {
+    render(<SecretsPage info={session} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "openai" }));
+    const deleteButton = screen.getByRole("button", { name: "Delete secret" }) as HTMLButtonElement;
+    deleteButton.focus();
+    fireEvent.click(deleteButton);
+
+    const dialog = screen.getByRole("dialog");
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    const confirm = within(dialog).getByRole("button", { name: "Delete secret" });
+    expect(document.activeElement).toBe(cancel);
+
+    fireEvent.keyDown(cancel, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(confirm);
+    fireEvent.keyDown(confirm, { key: "Tab" });
+    expect(document.activeElement).toBe(cancel);
+
+    fireEvent.keyDown(cancel, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(deleteButton);
+    expect(api.deleteSecret).not.toHaveBeenCalled();
+  });
 });
+
