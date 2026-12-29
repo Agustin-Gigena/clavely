@@ -3,7 +3,7 @@
 
 ## System
 clavely is a local secret broker for coding agents: a Rust CLI binary and a stdio MCP server share a SQLite vault (`vault.db`) and resolve secrets from local XChaCha20-Poly1305 ciphertext or live Bitwarden references (`bw`).
-It runs as the invoking local OS user on a workstation, CI runner, or Dev Container; there is no network listener, and MCP is consumed over stdin/stdout by an agent harness (assumed single-tenant per OS user and keyring entry).
+It runs as the invoking local OS user on a workstation, CI runner, or Dev Container; aside from the loopback-only owner web console (`clavely ui`), there is no network listener, and MCP is consumed over stdin/stdout by an agent harness (assumed single-tenant per OS user and keyring entry).
 Owner operations use an interactive `/dev/tty` password and the OS keyring master key; agent operations use scoped `CLAVELY_API_KEY` capability keys or owner auth. `CLAVELY_HOME` overrides the vault directory.
 Shipped artifacts are the Rust binary, the npm launcher (`npm/clavely/bin/clavely.js`), and the embedded skill text (`skill/SKILL.md` via `clavely skill`). Tests (`tests/`), docs, assets, CI/release metadata, `scripts/`, `.superpowers/`, and `target/` are not runtime artifacts.
 
@@ -27,7 +27,7 @@ Shipped artifacts are the Rust binary, the npm launcher (`npm/clavely/bin/clavel
 - W2 An `ask` secret is used without owner consent, or an approval grant is reused for another command, project, or secret, or bypassed when no terminal exists. Where: S2, S3. Why: approval is the default control.
 - W3 A copied `vault.db` yields local secret plaintext or an owner-equivalent key without the OS keyring master key or a valid capability key. Where: S4. Why: at-rest confidentiality is claimed for copied vault files.
 - W4 A scoped `CLAVELY_API_KEY` or folder/secret grant lists, decrypts, or runs a local secret outside its grant, including after grant, revoke, move, or rotate; or an API-key holder authenticates as owner. Where: S1, S2, S3, S4. Why: capability scoping is the agent boundary.
-- W5 A local process without owner credentials changes owner-managed state (approval policy, folders, keys, grants) or reads owner-only history or API key material. Where: S1, S4. Why: owner/agent separation must hold locally. (assumed)
+- W5 A local process without owner credentials changes owner-managed state (approval policy, folders, keys, grants), reads owner-only history or API key material, or obtains an owner-equivalent web session. Where: S1, S4, S7. Why: owner/agent separation must hold locally. (assumed)
 - W6 Malformed `vault.db`, `bw:` reference, `bw` item JSON, or X25519/ciphertext blob causes a panic, abort, or value accepted outside its intended field or context. Where: S4, S5. Why: local and provider input are parsed. (assumed)
 - W7 A release workflow, npm package, or platform launcher ships a substituted or unintended binary. Where: S6. Why: distribution creates arbitrary code with vault access. (assumed)
 
@@ -125,11 +125,21 @@ Shipped artifacts are the Rust binary, the npm launcher (`npm/clavely/bin/clavel
   - I30 Release binaries are built with default features only; the `test-keyring` file-backed keystore is compiled only under the `test-keyring` feature, which CI enables only for tests. Enforced: `Cargo.toml` `[features]`; `src/keystore.rs` `#[cfg(feature = "test-keyring")]`; `.github/workflows/release.yml`, `.github/workflows/ci.yml`.
 - sinks: filesystem binary installation and execution, npm registry publish, GitHub release artifact upload, CI build and test execution
 
+### S7 Owner web console
+- paths: `src/web/mod.rs`, `src/web/auth.rs`, `src/web/routes.rs`, `web/src/**`, `src/service.rs`, `src/cli.rs`
+- reached by: P2, P4
+- input: loopback HTTP requests, the owner password posted to `POST /api/session`, session cookie, CSRF header, Origin/Host headers, and JSON API payloads
+- invariants:
+  - I31 `clavely ui` requires owner authentication on `/dev/tty` before binding `127.0.0.1` and ignores `CLAVELY_API_KEY`; no TTY fails before listening. Enforced: `src/cli.rs` `cmd_ui`; `src/web/mod.rs` `serve`.
+  - I32 A web session is created only by verifying the owner password in `POST /api/session` with an exact loopback `Origin`; sessions are in-memory `HttpOnly; SameSite=Strict` cookies with CSRF tokens. No bootstrap or session token appears in browser URLs, process arguments, or logs. Enforced: `src/web/auth.rs` `SessionStore`; `src/web/routes.rs` `login_handler`, `session_response`; `src/web/mod.rs` `serve`.
+  - I33 Every `/api/*` route requires a valid session; state-changing routes also require CSRF and exact `Origin`; `Host` must be `127.0.0.1:<port>`; responses are `no-store` with strict CSP; bodies are capped at 1 MiB; responses never include existing secret values, post-one-time tokens, passwords, or key material. Enforced: `src/web/routes.rs` `require_session`, `require_csrf`, `guard_and_headers`, `json_body`; `src/service.rs`.
+- sinks: loopback HTTP listener, owner-password verification, session cookies, JSON API responses, and embedded SPA assets
+
 ## Global invariants
 - G1 Model-facing metadata endpoints (`clavely list`, MCP `list_secrets`) return only `{name, description}`; no secret values, raw API tokens, hashes, or wrapped keys are serialized. Enforced: `src/vault.rs` `SecretSummary`; `src/cli.rs` `cmd_list`; `src/mcp.rs` `list_secrets_impl`.
 - G2 No path decrypts a local secret without either the owner master key or an API-key wrap bound to that key id, public key, and secret name; a copied `vault.db` alone does not expose local values. Enforced: `src/app.rs` `App::open`; `src/providers.rs` `unwrap_secret_key`; `src/crypto.rs` `Cipher::unwrap_key`, `open_key_from_public`.
 - G3 Any command run with secrets is authenticated, scope-checked per requested secret, and approval-checked before spawn; `CLAVELY_API_KEY` is stripped from the child environment. Enforced: `src/run.rs` `execute`; `src/approval.rs` `check_and_prompt`; `src/access.rs` `access_auth`.
 - G4 Secret names are valid environment-variable identifiers, and folder grant matching is segment-based: a grant covers the folder and descendants, not prefix siblings. Enforced: `src/vault.rs` `validate_secret_name`; `src/access.rs` `normalize_folder`, `folder_matches`.
-- G5 Owner operations never accept an API key as owner authentication; they require the Argon2id-verified owner password from `/dev/tty`, and owner passwords are at least 12 characters. Enforced: `src/access.rs` `owner_auth`, `verify_owner_password`, `hash_owner_password`, `MIN_OWNER_PASSWORD_LEN`; `src/cli.rs` `require_owner`.
+- G5 Owner operations never accept an API key as owner authentication; they require the Argon2id-verified owner password, and owner passwords are at least 12 characters. CLI owner commands require the password from `/dev/tty`; the loopback web console requires `/dev/tty` authentication before binding and a separate owner-password login over loopback for a session. Enforced: `src/access.rs` `owner_auth`, `verify_owner_password`, `hash_owner_password`, `MIN_OWNER_PASSWORD_LEN`; `src/cli.rs` `require_owner`; `src/web/routes.rs` `login_handler`.
 - G6 Local value and wrap blobs are versioned (`0x01`), authenticated with XChaCha20-Poly1305, and bound to their secret or context by AAD; decrypted values are returned in `Zeroizing` containers. Enforced: `src/crypto.rs` `encrypt_bytes`, `decrypt_bytes`, `aad`, `wrap_aad`, `BLOB_VERSION`, `Cipher::decrypt`.
 - G7 Bitwarden references are resolved live on every run and never persisted as plaintext values; `BW_SESSION` is passed only in the `bw` child environment. Enforced: `src/providers.rs` `resolve_secret`, `resolve_bitwarden_with`; `src/vault.rs` `upsert`.

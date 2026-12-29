@@ -144,9 +144,9 @@ clavely ui --port 9090 --no-open
 ```
 
 - `--port PORT` changes the loopback port (default `8787`).
-- `--no-open` prints the bootstrap URL instead of launching the browser; open it manually when the launcher is unavailable or the browser is on another machine.
-- Authentication happens on `/dev/tty` before the server binds; `CLAVELY_API_KEY` is ignored and never grants UI access.
-- The server binds only `127.0.0.1`. It issues a single-use, 60-second bootstrap token, exchanges it for an `HttpOnly; SameSite=Strict` session cookie, requires a matching `Origin` and CSRF token on mutations, and rejects requests with an unexpected `Host` header.
+- `--no-open` skips the browser launch; open the printed loopback URL yourself when no launcher is available or the browser is on another machine.
+- `clavely ui` authenticates the owner password on `/dev/tty` before the server binds; `CLAVELY_API_KEY` is ignored and never grants UI access. The browser page then asks for the owner password again to create an `HttpOnly; SameSite=Strict` session cookie; no bootstrap token is put in URLs, argv, or logs.
+- The server binds only `127.0.0.1`, requires a matching `Origin` and CSRF token on mutations, and rejects requests with an unexpected `Host` header.
 - Values are write-only: the UI and API can create or replace a local secret value or Bitwarden reference, but no endpoint returns a local secret value; reads return metadata only. Created or rotated API key tokens are displayed once and are not stored by the browser.
 
 The built frontend is embedded in release binaries from `web/dist`. To run from source, build it with `npm --prefix web ci && npm --prefix web run build` before `cargo build` or `cargo run`.
@@ -212,7 +212,7 @@ Out of scope (documented, not prevented):
 
 ### Web UI
 
-`clavely ui` binds only `127.0.0.1` and authenticates the owner on `/dev/tty` before serving a request; `CLAVELY_API_KEY` is ignored for UI access. The browser session starts from a single-use bootstrap URL valid for 60 seconds and is upgraded to an `HttpOnly; SameSite=Strict` session cookie plus a CSRF token required for every mutating request. The server checks that `Host` and `Origin` match the loopback address, sends a strict Content-Security-Policy and `no-referrer`/`nosniff` headers, and marks API responses `no-store`. Secret values are write-only through the API: create and replace accept a local value or Bitwarden reference, while reads return metadata only and never a local value.
+- `clavely ui` binds only `127.0.0.1` and authenticates the owner on `/dev/tty` before serving a request; `CLAVELY_API_KEY` is ignored for UI access. The browser page signs in with the owner password over the loopback API, obtaining an `HttpOnly; SameSite=Strict` session cookie plus a CSRF token required for every mutating request. The server checks that `Host` and `Origin` match the loopback address, sends a strict Content-Security-Policy and `no-referrer`/`nosniff` headers, and marks API responses `no-store`. Secret values are write-only through the API: create and replace accept a local value or Bitwarden reference, while reads return metadata only and never a local value.
 
 ### Cryptography
 
@@ -235,7 +235,7 @@ Local value encryption is symmetric XChaCha20-Poly1305; a 256-bit key retains ro
 - Legacy API keys from schema v2 have no capability keypair and cannot decrypt local secrets until rotated with `clavely key rotate NAME`.
 - Bitwarden resolution requires `BW_SESSION`; an expired session returns exit code 4 until the user unlocks the vault again.
 - MCP `run_command` buffers output until the command finishes (no streaming).
-- `clavely ui` requires a terminal for `/dev/tty` owner authentication and binds only `127.0.0.1`; use `--no-open` when no browser launcher is available and open the printed bootstrap URL yourself.
+- `clavely ui` requires a terminal for `/dev/tty` owner authentication and binds only `127.0.0.1`; use `--no-open` when no browser launcher is available, open the printed URL yourself, and enter the owner password in the browser.
 - The npm package bundles prebuilt binaries for linux-x64, linux-arm64, darwin-x64, darwin-arm64, and win32-x64; other platforms can use a release tarball.
 
 ## Development

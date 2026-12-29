@@ -387,12 +387,12 @@ clavely ui --port 9090 --no-open
 ```
 
 - `--port PORT` changes the loopback port (default `8787`).
-- `--no-open` prints the bootstrap URL instead of launching the browser. Use it when no browser launcher is installed, or open the URL in a browser on another machine through an SSH tunnel or port forward.
+- `--no-open` skips the browser launch and prints the loopback URL. Use it when no browser launcher is installed, or open the URL in a browser on another machine through an SSH tunnel or port forward.
 
 Authentication and session model:
 
-- Authentication requires the owner password on `/dev/tty` before the server binds. `CLAVELY_API_KEY` is ignored; an API key never grants access to the UI, and there is no web password prompt.
-- The server listens only on `127.0.0.1`. It creates a single-use bootstrap token valid for 60 seconds and builds a bootstrap URL containing it. With `--no-open`, or when the browser launcher cannot start, the startup line prints that full URL so you can open it manually; a normal successful launch prints only the origin and browser-launched message, without the token. Opening the bootstrap URL exchanges the token for an `HttpOnly; SameSite=Strict` session cookie and redirects to `/`.
+- Authentication requires the owner password on `/dev/tty` before the server binds. `CLAVELY_API_KEY` is ignored; an API key never grants access to the UI. The browser page then presents an owner-password unlock form and receives an `HttpOnly; SameSite=Strict` session cookie plus a CSRF token.
+- The server listens only on `127.0.0.1` and never puts a session token in a browser URL, process argument, or log. The browser posts the owner password to `POST /api/session` over loopback; a successful login sets the session cookie.
 - Every mutating API request must carry the session cookie, a matching `Origin` header, and the session's CSRF token. Requests with any other `Host` header are rejected. Responses include a strict Content-Security-Policy, and API responses use `Cache-Control: no-store`.
 - Sessions live in memory for the lifetime of the `clavely ui` process; stop it with Ctrl-C and restart to invalidate all sessions.
 
@@ -412,7 +412,7 @@ What clavely protects against:
 - Use of an `ask` secret without the user's consent, including requests coming from an agent or MCP client.
 - Confidentiality of the vault file if it is copied: local values are encrypted with XChaCha20-Poly1305 under per-secret data keys; the master key in the OS keyring and API capability keys wrap those data keys for their respective holders.
 - Capability scoping for agents: a scoped `CLAVELY_API_KEY` can decrypt only local secrets whose data-key wrap is stored for that key, even if the agent can read `vault.db`.
-- The web console binds only to `127.0.0.1`, requires `/dev/tty` owner authentication before binding (ignoring `CLAVELY_API_KEY`), exchanges a single-use 60-second bootstrap token for an `HttpOnly; SameSite=Strict` session cookie, requires CSRF and matching `Origin` on mutations, and keeps secret values write-only.
+- The web console binds only to `127.0.0.1`, requires `/dev/tty` owner authentication before binding (ignoring `CLAVELY_API_KEY`), requires a separate owner-password login over loopback for an `HttpOnly; SameSite=Strict` session cookie, requires CSRF and matching `Origin` on mutations, and keeps secret values write-only.
 
 What clavely does not prevent:
 
@@ -489,8 +489,9 @@ Exit codes:
 | `BW_SESSION is not set; run 'bw unlock' and export BW_SESSION` | Run `export BW_SESSION="$(bw unlock --raw)"` in the shell that invokes clavely (and before `init` if you selected Bitwarden storage). |
 | Bitwarden item or field not found / exit code 4 | Check the item name or ID and the field (`password`, `username`, `notes`, or custom field name), and make sure the field is not empty. |
 | `failed to bind 127.0.0.1:8787` | The port is already in use or unavailable. Start with `clavely ui --port <free-port>`. |
-| `clavely ui: browser launcher unavailable` | No browser launcher (`xdg-open`, `open`, or `start`) is available. Open the printed bootstrap URL manually in a browser. |
+| `clavely ui: browser launcher unavailable` | No browser launcher (`xdg-open`, `open`, or `start`) is available. Open the printed loopback URL manually in a browser and enter the owner password. |
 | Web UI asks for the owner password in the terminal | Expected: `clavely ui` authenticates on `/dev/tty` before starting and ignores `CLAVELY_API_KEY`. Run it from a terminal. |
+| Web UI asks for the owner password in the browser | Expected: after the `/dev/tty` check, the browser page unlocks the loopback session with the owner password. |
 | `Value for NAME:` never appears in output | Value prompts are hidden and may require a controlling terminal; in automation pipe the value with `printf '%s' '...' \| clavely set NAME`. |
 | Secret value has an extra trailing newline | `echo` adds a newline. Use `printf '%s' 'value'` when piping into `clavely set`. |
 

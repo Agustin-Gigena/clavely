@@ -50,6 +50,15 @@ export async function getSession(): Promise<SessionInfo> {
   return info;
 }
 
+export async function loginOwner(ownerPassword: string): Promise<SessionInfo> {
+  const info = await apiFetch<SessionInfo>("/api/session", {
+    method: "POST",
+    body: JSON.stringify({ owner_password: ownerPassword }),
+  });
+  setCsrfToken(info.csrf_token);
+  return info;
+}
+
 export function listSecrets(folder?: string): Promise<SecretMetadata[]> {
   const query = folder === undefined ? "" : `?folder=${encodeURIComponent(folder)}`;
   return apiFetch<SecretMetadata[]>(`/api/secrets${query}`);

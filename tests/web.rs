@@ -14,6 +14,13 @@ fn test_app() -> App {
     }
 }
 
+fn owner_app(password: &str) -> App {
+    let app = test_app();
+    let hash = clavely::access::hash_owner_password(password).unwrap();
+    app.vault.set_owner_password_hash(&hash).unwrap();
+    app
+}
+
 fn mac_test_state() -> (tempfile::TempDir, Arc<UiState>, Cipher) {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("vault.db");
@@ -46,9 +53,7 @@ async fn key_wrap(state: &Arc<UiState>, key_name: &str, secret: &str) -> Option<
 }
 
 async fn auth_cookie(state: &UiState) -> (String, String) {
-    let mut sessions = state.sessions.lock().await;
-    let token = sessions.issue_bootstrap();
-    sessions.exchange(&token).expect("bootstrap exchange")
+    state.sessions.lock().await.create_session()
 }
 
 fn api_request(
@@ -142,21 +147,24 @@ async fn missing_host_is_rejected_with_forbidden() {
 }
 
 #[tokio::test]
-async fn bootstrap_exchange_sets_cookie_and_session_returns_metadata() {
-    let state = UiState::new(test_app(), 8787);
-    let token = state.sessions.lock().await.issue_bootstrap();
+async fn owner_login_sets_cookie_and_session_returns_metadata() {
+    let state = UiState::new(owner_app("owner-test-password-123"), 8787);
     let response = tower::ServiceExt::oneshot(
         router(state.clone()),
         Request::builder()
-            .uri(format!("/?bootstrap={token}"))
+            .method("POST")
+            .uri("/api/session")
             .header("host", "127.0.0.1:8787")
-            .body(Body::empty())
+            .header("origin", "http://127.0.0.1:8787")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"owner_password":"owner-test-password-123"}"#,
+            ))
             .unwrap(),
     )
     .await
     .unwrap();
-    assert_eq!(response.status(), StatusCode::SEE_OTHER);
-    assert_eq!(response.headers().get("location").unwrap(), "/");
+    assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers().get("cache-control").unwrap(), "no-store");
     let cookie = response
         .headers()
@@ -200,19 +208,43 @@ async fn bootstrap_exchange_sets_cookie_and_session_returns_metadata() {
 }
 
 #[tokio::test]
-async fn invalid_bootstrap_redirects_without_cookie() {
-    let state = UiState::new(test_app(), 8787);
+async fn wrong_owner_password_is_rejected_without_cookie() {
+    let state = UiState::new(owner_app("owner-test-password-123"), 8787);
     let response = tower::ServiceExt::oneshot(
         router(state),
         Request::builder()
-            .uri("/?bootstrap=not-a-valid-token")
+            .method("POST")
+            .uri("/api/session")
             .header("host", "127.0.0.1:8787")
-            .body(Body::empty())
+            .header("origin", "http://127.0.0.1:8787")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"owner_password":"wrong-password-123"}"#))
             .unwrap(),
     )
     .await
     .unwrap();
-    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(response.headers().get("set-cookie").is_none());
+}
+
+#[tokio::test]
+async fn owner_login_requires_loopback_origin() {
+    let state = UiState::new(owner_app("owner-test-password-123"), 8787);
+    let response = tower::ServiceExt::oneshot(
+        router(state),
+        Request::builder()
+            .method("POST")
+            .uri("/api/session")
+            .header("host", "127.0.0.1:8787")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"owner_password":"owner-test-password-123"}"#,
+            ))
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert!(response.headers().get("set-cookie").is_none());
 }
 
@@ -254,7 +286,7 @@ async fn api_errors_get_no_store_and_security_headers() {
     let response = tower::ServiceExt::oneshot(
         router(state.clone()),
         Request::builder()
-            .method("POST")
+            .method("PUT")
             .uri("/api/session")
             .header("host", "127.0.0.1:8787")
             .body(Body::empty())

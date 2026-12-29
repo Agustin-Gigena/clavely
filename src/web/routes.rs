@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -9,7 +8,7 @@ use axum::http::header::{
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::middleware::{self, Next};
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use zeroize::Zeroizing;
@@ -17,9 +16,9 @@ use zeroize::Zeroizing;
 use super::auth::{self, cookie_header};
 use super::embed::Assets;
 use super::UiState;
-use crate::access::AccessError;
+use crate::access::{verify_owner_password, AccessError};
 use crate::service::{self, SecretSourceInput, ServiceError, SetSecretInput};
-use crate::vault::{Approval, VaultError};
+use crate::vault::{Approval, Settings, VaultError};
 
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 const MAX_BODY_BYTES: usize = 1024 * 1024;
@@ -143,7 +142,7 @@ impl IntoResponse for ApiError {
 
 pub fn router(state: Arc<UiState>) -> Router {
     Router::new()
-        .route("/api/session", get(session_handler))
+        .route("/api/session", get(session_handler).post(login_handler))
         .route("/api/secrets", get(list_secrets).post(create_secret))
         .route(
             "/api/secrets/{name}",
@@ -553,6 +552,49 @@ async fn session_handler(State(state): State<Arc<UiState>>, headers: HeaderMap) 
             .into_response()
         }
     };
+    session_response(session.csrf, &settings, None)
+}
+
+#[derive(serde::Deserialize)]
+struct LoginBody {
+    owner_password: String,
+}
+
+async fn login_handler(
+    State(state): State<Arc<UiState>>,
+    headers: HeaderMap,
+    request: Request,
+) -> Result<Response, ApiError> {
+    if !auth::check_origin(&headers, &state.origin) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "invalid_origin",
+            "invalid origin",
+        ));
+    }
+    let LoginBody { owner_password } = json_body(request).await?;
+    let owner_password = Zeroizing::new(owner_password);
+    let (settings, valid) = {
+        let app = state.app.lock().await;
+        let settings = app.vault.settings()?;
+        let hash = app.vault.owner_password_hash()?;
+        let valid = hash
+            .map(|hash| verify_owner_password(&hash, &owner_password))
+            .unwrap_or(false);
+        (settings, valid)
+    };
+    if !valid {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "invalid_password",
+            "owner authentication failed",
+        ));
+    }
+    let (session_id, csrf) = state.sessions.lock().await.create_session();
+    Ok(session_response(csrf, &settings, Some(&session_id)))
+}
+
+fn session_response(csrf: String, settings: &Settings, session_id: Option<&str>) -> Response {
     let storage_mode = match (settings.local_enabled, settings.bitwarden_enabled) {
         (true, true) => "both",
         (false, true) => "bitwarden",
@@ -562,7 +604,7 @@ async fn session_handler(State(state): State<Arc<UiState>>, headers: HeaderMap) 
         StatusCode::OK,
         Json(serde_json::json!({
             "authenticated": true,
-            "csrf_token": session.csrf,
+            "csrf_token": csrf,
             "version": env!("CARGO_PKG_VERSION"),
             "storage_mode": storage_mode,
             "default_approval": settings.default_approval.as_str(),
@@ -572,19 +614,15 @@ async fn session_handler(State(state): State<Arc<UiState>>, headers: HeaderMap) 
     response
         .headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Some(session_id) = session_id {
+        if let Ok(cookie) = HeaderValue::from_str(&cookie_header(session_id)) {
+            response.headers_mut().insert(SET_COOKIE, cookie);
+        }
+    }
     response
 }
 
-async fn static_handler(
-    State(state): State<Arc<UiState>>,
-    uri: Uri,
-    Query(query): Query<HashMap<String, String>>,
-) -> Response {
-    if uri.path() == "/" {
-        if let Some(token) = query.get("bootstrap") {
-            return bootstrap_redirect(&state, token).await;
-        }
-    }
+async fn static_handler(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     if path == "api" || path.starts_with("api/") {
         return ApiError::new(StatusCode::NOT_FOUND, "not_found", "not found").into_response();
@@ -604,20 +642,6 @@ async fn static_handler(
     response
         .headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static(content_type(path)));
-    response
-}
-
-async fn bootstrap_redirect(state: &Arc<UiState>, token: &str) -> Response {
-    let exchanged = state.sessions.lock().await.exchange(token);
-    let mut response = Redirect::to("/").into_response();
-    response
-        .headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    if let Some((session_id, _csrf)) = exchanged {
-        if let Ok(cookie) = HeaderValue::from_str(&cookie_header(&session_id)) {
-            response.headers_mut().insert(SET_COOKIE, cookie);
-        }
-    }
     response
 }
 

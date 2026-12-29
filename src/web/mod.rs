@@ -42,10 +42,9 @@ pub async fn serve(app: App, port: u16, no_open: bool) -> Result<(), String> {
         .map_err(|e| format!("failed to bind 127.0.0.1:{port}: {e}"))?;
     let actual_port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let state = UiState::new(app, actual_port);
-    let bootstrap = state.sessions.lock().await.issue_bootstrap();
-    let url = format!("{}?bootstrap={}", state.origin, bootstrap);
+    let url = state.origin.clone();
     let launched = !no_open && launch_browser(browser_command(&url), &url);
-    println!("{}", startup_message(&state.origin, &url, launched));
+    println!("{}", startup_message(&state.origin, launched));
     if !no_open && !launched {
         eprintln!("clavely ui: browser launcher unavailable; open the URL above");
     }
@@ -88,11 +87,11 @@ fn launch_browser(mut command: Command, url: &str) -> bool {
     true
 }
 
-fn startup_message(origin: &str, url: &str, browser_launched: bool) -> String {
+fn startup_message(origin: &str, browser_launched: bool) -> String {
     if browser_launched {
         format!("clavely ui: listening on {origin} (browser launched; press Ctrl-C to stop)")
     } else {
-        format!("clavely ui: listening on {url}")
+        format!("clavely ui: listening on {origin}")
     }
 }
 
@@ -102,15 +101,13 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
-    fn startup_message_hides_bootstrap_token_when_browser_launched() {
+    fn startup_message_contains_only_the_loopback_origin() {
         let origin = "http://127.0.0.1:8787";
-        let url = "http://127.0.0.1:8787?bootstrap=secret-token";
-        let launched = startup_message(origin, url, true);
+        let launched = startup_message(origin, true);
         assert!(launched.contains(origin));
         assert!(!launched.contains("bootstrap"));
-        assert!(!launched.contains("secret-token"));
-        let printed = startup_message(origin, url, false);
-        assert!(printed.contains(url));
+        let printed = startup_message(origin, false);
+        assert_eq!(printed, "clavely ui: listening on http://127.0.0.1:8787");
     }
 
     #[test]

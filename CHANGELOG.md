@@ -6,13 +6,13 @@ All notable changes to clavely are documented here. Format follows [Keep a Chang
 
 ### Added
 
-- `clavely ui` serves an embedded Preact owner console from the CLI binary for managing secrets, folders, scoped API keys, history, and session settings. `--port` changes the loopback port (default `8787`); `--no-open` prints the bootstrap URL instead of launching a browser.
-- Owner authentication for the UI happens on `/dev/tty` before the server binds; `CLAVELY_API_KEY` is ignored and never grants UI access.
+- `clavely ui` serves an embedded Preact owner console from the CLI binary for managing secrets, folders, scoped API keys, history, and session settings. `--port` changes the loopback port (default `8787`); `--no-open` skips the browser launch and prints the loopback URL.
+- Owner authentication for the UI happens on `/dev/tty` before the server binds; `CLAVELY_API_KEY` is ignored and never grants UI access. The browser page then unlocks a session with the owner password over loopback.
 - Values are write-only in the web console: create and replace accept a local value or Bitwarden reference, while reads return metadata only and no endpoint returns a local secret value. API key tokens from create or rotate are displayed once and not stored by the frontend.
 
 ### Security
 
-- The web server binds only to `127.0.0.1` and enforces loopback `Host` checks, a single-use 60-second bootstrap token, an `HttpOnly; SameSite=Strict` session cookie, CSRF tokens and matching `Origin` on mutations, a strict Content-Security-Policy, and `no-store` API responses.
+- The web server binds only to `127.0.0.1` and enforces loopback `Host` checks, an owner-password login over loopback, an `HttpOnly; SameSite=Strict` session cookie, CSRF tokens and matching `Origin` on mutations, a strict Content-Security-Policy, and `no-store` API responses. No session bootstrap token is placed in browser URLs, process arguments, or logs.
 - Secret values are passed only into the shared owner mutation path from the create/replace handler; metadata responses and list endpoints never include values or API key tokens/hashes.
 
 ### Changed

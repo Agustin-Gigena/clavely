@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
 
 use axum::http::HeaderMap;
 use rand::RngCore;
@@ -12,58 +11,23 @@ pub struct Session {
     pub csrf: String,
 }
 
-#[derive(Debug)]
-struct Bootstrap {
-    token: String,
-    expires_at: Instant,
-}
-
 pub struct SessionStore {
-    bootstrap: Option<Bootstrap>,
     sessions: HashMap<String, Session>,
-    bootstrap_ttl: Duration,
 }
 
 impl SessionStore {
     pub fn new() -> Self {
         Self {
-            bootstrap: None,
             sessions: HashMap::new(),
-            bootstrap_ttl: Duration::from_secs(60),
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_bootstrap_ttl(ttl: Duration) -> Self {
-        let mut store = Self::new();
-        store.bootstrap_ttl = ttl;
-        store
-    }
-
-    pub fn issue_bootstrap(&mut self) -> String {
-        let token = random_hex(32);
-        self.bootstrap = Some(Bootstrap {
-            token: token.clone(),
-            expires_at: Instant::now() + self.bootstrap_ttl,
-        });
-        token
-    }
-
-    pub fn exchange(&mut self, token: &str) -> Option<(String, String)> {
-        let valid = self
-            .bootstrap
-            .as_ref()
-            .map(|b| b.token == token && Instant::now() < b.expires_at)
-            .unwrap_or(false);
-        if !valid {
-            return None;
-        }
-        self.bootstrap = None;
+    pub fn create_session(&mut self) -> (String, String) {
         let session_id = random_hex(32);
         let csrf = random_hex(32);
         self.sessions
             .insert(session_id.clone(), Session { csrf: csrf.clone() });
-        Some((session_id, csrf))
+        (session_id, csrf)
     }
 
     pub fn session(&self, id: &str) -> Option<&Session> {
@@ -126,18 +90,14 @@ mod tests {
     use axum::http::HeaderMap;
 
     #[test]
-    fn bootstrap_is_single_use_and_yields_cookie_and_csrf() {
+    fn session_store_creates_and_removes_sessions() {
         let mut store = SessionStore::new();
-        let token = store.issue_bootstrap();
-        assert!(store.exchange(&token).is_some());
-        assert!(store.exchange(&token).is_none());
-    }
-
-    #[test]
-    fn expired_bootstrap_is_rejected() {
-        let mut store = SessionStore::with_bootstrap_ttl(Duration::from_millis(0));
-        let token = store.issue_bootstrap();
-        assert!(store.exchange(&token).is_none());
+        let (session_id, csrf) = store.create_session();
+        assert!(!session_id.is_empty());
+        assert!(!csrf.is_empty());
+        assert!(store.session(&session_id).is_some());
+        store.remove(&session_id);
+        assert!(store.session(&session_id).is_none());
     }
 
     #[test]
