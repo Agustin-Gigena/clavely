@@ -70,7 +70,7 @@ clavely ui --port 9090 --no-open
 
 - `clavely ui` authenticates the owner password on `/dev/tty` before binding `127.0.0.1` (default port `8787`). `CLAVELY_API_KEY` is ignored and never grants UI access.
 - `--port PORT` chooses another loopback port. `--no-open` skips the browser launch and prints the loopback URL.
-- The browser page asks for the owner password and receives an `HttpOnly; SameSite=Strict` session cookie; mutations require the CSRF token and a matching `Origin`. The server checks `Host`, binds only `127.0.0.1`, puts no session token in URLs/argv/logs, and serves the UI assets embedded in the binary.
+- The browser page asks for the owner password and receives an in-memory session token sent via `X-Clavely-Session`; mutations require the CSRF token and a matching `Origin`. The server checks `Host`, binds only `127.0.0.1`, puts no session token in URLs/cookies/argv/logs, and serves the UI assets embedded in the binary.
 - Secret values are write-only: the UI can create or replace a value (local or Bitwarden reference), but reads return metadata only and no endpoint returns a local secret value. API key tokens from create/rotate are shown once.
 
 See the [User Guide](docs/USER_GUIDE.md), [agent-install.md](agent-install.md), and the [MCP section](README.md#mcp) in the README for the full workflow.

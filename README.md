@@ -145,7 +145,7 @@ clavely ui --port 9090 --no-open
 
 - `--port PORT` changes the loopback port (default `8787`).
 - `--no-open` skips the browser launch; open the printed loopback URL yourself when no launcher is available or the browser is on another machine.
-- `clavely ui` authenticates the owner password on `/dev/tty` before the server binds; `CLAVELY_API_KEY` is ignored and never grants UI access. The browser page then asks for the owner password again to create an `HttpOnly; SameSite=Strict` session cookie; no bootstrap token is put in URLs, argv, or logs.
+- `clavely ui` authenticates the owner password on `/dev/tty` before the server binds; `CLAVELY_API_KEY` is ignored and never grants UI access. The browser page then asks for the owner password again to obtain an in-memory session token sent in the `X-Clavely-Session` header; no session or bootstrap token is put in URLs, cookies, argv, or logs.
 - The server binds only `127.0.0.1`, requires a matching `Origin` and CSRF token on mutations, and rejects requests with an unexpected `Host` header. Failed owner logins are throttled after five attempts (30 seconds, doubling to 5 minutes), and oversized password payloads are rejected.
 - Values are write-only: the UI and API can create or replace a local secret value or Bitwarden reference, but no endpoint returns a local secret value; reads return metadata only. Created or rotated API key tokens are displayed once and are not stored by the browser.
 
@@ -212,7 +212,7 @@ Out of scope (documented, not prevented):
 
 ### Web UI
 
-- `clavely ui` binds only `127.0.0.1` and authenticates the owner on `/dev/tty` before serving a request; `CLAVELY_API_KEY` is ignored for UI access. The browser page signs in with the owner password over the loopback API, obtaining an `HttpOnly; SameSite=Strict` session cookie plus a CSRF token required for every mutating request. The server checks that `Host` and `Origin` match the loopback address, sends a strict Content-Security-Policy and `no-referrer`/`nosniff` headers, and marks API responses `no-store`. Secret values are write-only through the API: create and replace accept a local value or Bitwarden reference, while reads return metadata only and never a local value.
+- `clavely ui` binds only `127.0.0.1` and authenticates the owner on `/dev/tty` before serving a request; `CLAVELY_API_KEY` is ignored for UI access. The browser page signs in with the owner password over the loopback API, obtaining an in-memory session token (sent in `X-Clavely-Session`, never a cookie or browser storage) plus a CSRF token required for every mutating request. The server checks that `Host` and `Origin` match the loopback address, sends a strict Content-Security-Policy and `no-referrer`/`nosniff` headers, and marks API responses `no-store`. Secret values are write-only through the API: create and replace accept a local value or Bitwarden reference, while reads return metadata only and never a local value.
 
 ### Cryptography
 

@@ -60,19 +60,23 @@ pub async fn serve(app: App, port: u16, no_open: bool) -> Result<(), String> {
 
 fn browser_command(url: &str) -> Command {
     let mut command = if cfg!(target_os = "macos") {
-        let mut command = Command::new("open");
+        let mut command = Command::new("/usr/bin/open");
         command.arg(url);
         command
     } else if cfg!(target_os = "windows") {
-        let mut command = Command::new("cmd");
+        let mut command = Command::new(r"C:\Windows\System32\cmd.exe");
         command.args(["/C", "start", "", url]);
         command
     } else {
-        let mut command = Command::new("xdg-open");
+        let mut command = Command::new("/usr/bin/xdg-open");
         command.arg(url);
         command
     };
-    command.stdout(Stdio::null()).stderr(Stdio::null());
+    command
+        .env_remove("BW_SESSION")
+        .env_remove("CLAVELY_API_KEY")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     command
 }
 
@@ -116,6 +120,18 @@ mod tests {
     fn browser_launch_reports_spawn_failure() {
         let command = Command::new("/nonexistent/clavely-browser-launcher");
         assert!(!launch_browser(command, "http://127.0.0.1:8787"));
+    }
+
+    #[test]
+    fn browser_command_uses_absolute_launcher_and_strips_secrets() {
+        let command = browser_command("http://127.0.0.1:8787");
+        assert!(std::path::Path::new(command.get_program()).is_absolute());
+        let envs: Vec<_> = command
+            .get_envs()
+            .map(|(key, value)| (key.to_string_lossy().to_string(), value.is_none()))
+            .collect();
+        assert!(envs.contains(&("BW_SESSION".to_string(), true)));
+        assert!(envs.contains(&("CLAVELY_API_KEY".to_string(), true)));
     }
 
     #[cfg(unix)]

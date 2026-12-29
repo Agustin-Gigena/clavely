@@ -128,12 +128,12 @@ Shipped artifacts are the Rust binary, the npm launcher (`npm/clavely/bin/clavel
 ### S7 Owner web console
 - paths: `src/web/mod.rs`, `src/web/auth.rs`, `src/web/routes.rs`, `web/src/**`, `src/service.rs`, `src/cli.rs`
 - reached by: P2, P4
-- input: loopback HTTP requests, the owner password posted to `POST /api/session`, session cookie, CSRF header, Origin/Host headers, and JSON API payloads
+- input: loopback HTTP requests, the owner password posted to `POST /api/session`, `X-Clavely-Session` header, CSRF header, Origin/Host headers, and JSON API payloads
 - invariants:
   - I31 `clavely ui` requires owner authentication on `/dev/tty` before binding `127.0.0.1` and ignores `CLAVELY_API_KEY`; no TTY fails before listening. Enforced: `src/cli.rs` `cmd_ui`; `src/web/mod.rs` `serve`.
-  - I32 A web session is created only by verifying the owner password in `POST /api/session` with an exact loopback `Origin`; failed logins are throttled after five failures with exponential backoff, oversized passwords are rejected, and sessions are in-memory `HttpOnly; SameSite=Strict` cookies with CSRF tokens. No bootstrap or session token appears in browser URLs, process arguments, or logs. Enforced: `src/web/auth.rs` `SessionStore`, `LoginLimiter`; `src/web/routes.rs` `login_handler`, `session_response`; `src/web/mod.rs` `serve`.
+  - I32 A web session is created only by verifying the owner password in `POST /api/session` with an exact loopback `Origin`; failed logins are throttled after five failures with exponential backoff, oversized passwords are rejected, and sessions are explicit in-memory `X-Clavely-Session` headers with CSRF tokens, never ambient cookies. No bootstrap or session token appears in browser URLs, process arguments, or logs. Enforced: `src/web/auth.rs` `SessionStore`, `LoginLimiter`; `src/web/routes.rs` `login_handler`, `session_response`; `src/web/mod.rs` `serve`.
   - I33 Every `/api/*` route requires a valid session; state-changing routes also require CSRF and exact `Origin`; `Host` must be `127.0.0.1:<port>`; responses are `no-store` with strict CSP; bodies are capped at 1 MiB; responses never include existing secret values, post-one-time tokens, passwords, or key material. Enforced: `src/web/routes.rs` `require_session`, `require_csrf`, `guard_and_headers`, `json_body`; `src/service.rs`.
-- sinks: loopback HTTP listener, owner-password verification, session cookies, JSON API responses, and embedded SPA assets
+- sinks: loopback HTTP listener, owner-password verification, explicit session headers, JSON API responses, and embedded SPA assets
 
 ## Global invariants
 - G1 Model-facing metadata endpoints (`clavely list`, MCP `list_secrets`) return only `{name, description}`; no secret values, raw API tokens, hashes, or wrapped keys are serialized. Enforced: `src/vault.rs` `SecretSummary`; `src/cli.rs` `cmd_list`; `src/mcp.rs` `list_secrets_impl`.

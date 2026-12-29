@@ -3,8 +3,7 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::header::{
-    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, REFERRER_POLICY, SET_COOKIE,
-    X_CONTENT_TYPE_OPTIONS,
+    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::middleware::{self, Next};
@@ -13,7 +12,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use zeroize::Zeroizing;
 
-use super::auth::{self, cookie_header};
+use super::auth;
 use super::embed::Assets;
 use super::UiState;
 use crate::access::AccessError;
@@ -612,31 +611,26 @@ async fn login_handler(
     Ok(session_response(csrf, &settings, Some(&session_id)))
 }
 
-fn session_response(csrf: String, settings: &Settings, session_id: Option<&str>) -> Response {
+fn session_response(csrf: String, settings: &Settings, session_token: Option<&str>) -> Response {
     let storage_mode = match (settings.local_enabled, settings.bitwarden_enabled) {
         (true, true) => "both",
         (false, true) => "bitwarden",
         _ => "local",
     };
-    let mut response = (
-        StatusCode::OK,
-        Json(serde_json::json!({
-            "authenticated": true,
-            "csrf_token": csrf,
-            "version": env!("CARGO_PKG_VERSION"),
-            "storage_mode": storage_mode,
-            "default_approval": settings.default_approval.as_str(),
-        })),
-    )
-        .into_response();
+    let mut payload = serde_json::json!({
+        "authenticated": true,
+        "csrf_token": csrf,
+        "version": env!("CARGO_PKG_VERSION"),
+        "storage_mode": storage_mode,
+        "default_approval": settings.default_approval.as_str(),
+    });
+    if let Some(token) = session_token {
+        payload["session_token"] = serde_json::Value::String(token.to_string());
+    }
+    let mut response = (StatusCode::OK, Json(payload)).into_response();
     response
         .headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    if let Some(session_id) = session_id {
-        if let Ok(cookie) = HeaderValue::from_str(&cookie_header(session_id)) {
-            response.headers_mut().insert(SET_COOKIE, cookie);
-        }
-    }
     response
 }
 

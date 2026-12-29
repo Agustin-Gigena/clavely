@@ -67,7 +67,7 @@ fn api_request(
         .method(method)
         .uri(uri)
         .header("host", "127.0.0.1:8787")
-        .header("cookie", format!("clavely_session={cookie}"))
+        .header("x-clavely-session", cookie)
         .header("origin", "http://127.0.0.1:8787")
         .header("content-type", "application/json");
     if let Some(csrf) = csrf {
@@ -166,29 +166,18 @@ async fn owner_login_sets_cookie_and_session_returns_metadata() {
     .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers().get("cache-control").unwrap(), "no-store");
-    let cookie = response
-        .headers()
-        .get("set-cookie")
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .to_string();
-    assert!(cookie.contains("clavely_session="));
-    assert!(cookie.contains("HttpOnly"));
-    assert!(cookie.contains("SameSite=Strict"));
-    let session_id = cookie
-        .split(';')
-        .next()
-        .unwrap()
-        .strip_prefix("clavely_session=")
-        .unwrap();
+    assert!(response.headers().get("set-cookie").is_none());
+    let login = response_json(response).await;
+    let session_id = login["session_token"].as_str().unwrap().to_string();
+    assert!(session_id.len() >= 64);
+    assert!(login["csrf_token"].as_str().unwrap().len() >= 64);
 
     let response = tower::ServiceExt::oneshot(
         router(state),
         Request::builder()
             .uri("/api/session")
             .header("host", "127.0.0.1:8787")
-            .header("cookie", format!("clavely_session={session_id}"))
+            .header("x-clavely-session", &session_id)
             .body(Body::empty())
             .unwrap(),
     )

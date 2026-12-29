@@ -10,6 +10,10 @@ export interface SessionInfo {
   default_approval: Approval;
 }
 
+export interface LoginInfo extends SessionInfo {
+  session_token: string;
+}
+
 export interface SecretMetadata {
   name: string;
   description: string;

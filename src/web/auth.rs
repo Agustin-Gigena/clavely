@@ -7,7 +7,7 @@ use rand::RngCore;
 
 use crate::access::verify_owner_password;
 
-pub const COOKIE_NAME: &str = "clavely_session";
+pub const SESSION_HEADER: &str = "x-clavely-session";
 pub const CSRF_HEADER: &str = "x-clavely-csrf";
 
 #[derive(Debug, Clone)]
@@ -105,21 +105,9 @@ pub fn random_hex(bytes: usize) -> String {
     hex::encode(buf)
 }
 
-pub fn cookie_header(session_id: &str) -> String {
-    format!("{COOKIE_NAME}={session_id}; HttpOnly; SameSite=Strict; Path=/")
-}
-
 pub fn session_id(headers: &HeaderMap) -> Option<String> {
-    let cookie = headers.get("cookie")?.to_str().ok()?;
-    for part in cookie.split(';') {
-        let mut pieces = part.trim().splitn(2, '=');
-        let name = pieces.next()?.trim();
-        let value = pieces.next()?.trim();
-        if name == COOKIE_NAME && !value.is_empty() {
-            return Some(value.to_string());
-        }
-    }
-    None
+    let value = headers.get(SESSION_HEADER)?.to_str().ok()?.trim();
+    (!value.is_empty()).then(|| value.to_string())
 }
 
 pub fn check_host(headers: &HeaderMap, expected_host: &str) -> bool {
@@ -169,12 +157,14 @@ mod tests {
     }
 
     #[test]
-    fn cookie_is_http_only_same_site_strict_and_path_root() {
-        let cookie = cookie_header("abc");
-        assert!(cookie.contains("clavely_session=abc"));
-        assert!(cookie.contains("HttpOnly"));
-        assert!(cookie.contains("SameSite=Strict"));
-        assert!(cookie.contains("Path=/"));
+    fn session_id_comes_only_from_the_explicit_header() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(session_id(&headers), None);
+        headers.insert("x-clavely-session", "abc".parse().unwrap());
+        assert_eq!(session_id(&headers).as_deref(), Some("abc"));
+        headers.clear();
+        headers.insert("cookie", "clavely_session=abc".parse().unwrap());
+        assert_eq!(session_id(&headers), None);
     }
 
     #[test]

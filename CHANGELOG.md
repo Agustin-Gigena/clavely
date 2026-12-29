@@ -12,7 +12,7 @@ All notable changes to clavely are documented here. Format follows [Keep a Chang
 
 ### Security
 
-- The web server binds only to `127.0.0.1` and enforces loopback `Host` checks, an owner-password login over loopback with per-process failure backoff and a password length cap, an `HttpOnly; SameSite=Strict` session cookie, CSRF tokens and matching `Origin` on mutations, a strict Content-Security-Policy, and `no-store` API responses. No session bootstrap token is placed in browser URLs, process arguments, or logs.
+- The web server binds only to `127.0.0.1` and enforces loopback `Host` checks, an owner-password login over loopback with per-process failure backoff and a password length cap, an in-memory `X-Clavely-Session` header (no ambient cookies), CSRF tokens and matching `Origin` on mutations, a strict Content-Security-Policy, and `no-store` API responses. No session bootstrap token is placed in browser URLs, process arguments, or logs.
 - Secret values are passed only into the shared owner mutation path from the create/replace handler; metadata responses and list endpoints never include values or API key tokens/hashes.
 
 ### Changed

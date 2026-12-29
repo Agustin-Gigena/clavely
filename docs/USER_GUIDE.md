@@ -391,9 +391,9 @@ clavely ui --port 9090 --no-open
 
 Authentication and session model:
 
-- Authentication requires the owner password on `/dev/tty` before the server binds. `CLAVELY_API_KEY` is ignored; an API key never grants access to the UI. The browser page then presents an owner-password unlock form and receives an `HttpOnly; SameSite=Strict` session cookie plus a CSRF token.
-- The server listens only on `127.0.0.1` and never puts a session token in a browser URL, process argument, or log. The browser posts the owner password to `POST /api/session` over loopback; a successful login sets the session cookie.
-- Every mutating API request must carry the session cookie, a matching `Origin` header, and the session's CSRF token. Requests with any other `Host` header are rejected. Responses include a strict Content-Security-Policy, and API responses use `Cache-Control: no-store`.
+- Authentication requires the owner password on `/dev/tty` before the server binds. `CLAVELY_API_KEY` is ignored; an API key never grants access to the UI. The browser page then presents an owner-password unlock form and receives an in-memory session token sent as `X-Clavely-Session`, plus a CSRF token.
+- The server listens only on `127.0.0.1` and never puts a session token in a browser URL, cookie, process argument, or log. The browser posts the owner password to `POST /api/session` over loopback; a successful login returns the session token in the JSON response and the frontend keeps it in memory only.
+- Every API request must carry the `X-Clavely-Session` header. Every mutating API request also carries a matching `Origin` header and the session's CSRF token. Requests with any other `Host` header are rejected. Responses include a strict Content-Security-Policy, and API responses use `Cache-Control: no-store`.
 - Failed owner logins are rate-limited: after five failures the next attempt waits 30 seconds, doubling on further failures up to 5 minutes. Owner passwords longer than 256 bytes are rejected before hashing.
 - Sessions live in memory for the lifetime of the `clavely ui` process; stop it with Ctrl-C and restart to invalidate all sessions.
 
@@ -413,7 +413,7 @@ What clavely protects against:
 - Use of an `ask` secret without the user's consent, including requests coming from an agent or MCP client.
 - Confidentiality of the vault file if it is copied: local values are encrypted with XChaCha20-Poly1305 under per-secret data keys; the master key in the OS keyring and API capability keys wrap those data keys for their respective holders.
 - Capability scoping for agents: a scoped `CLAVELY_API_KEY` can decrypt only local secrets whose data-key wrap is stored for that key, even if the agent can read `vault.db`.
-- The web console binds only to `127.0.0.1`, requires `/dev/tty` owner authentication before binding (ignoring `CLAVELY_API_KEY`), requires a separate owner-password login over loopback for an `HttpOnly; SameSite=Strict` session cookie, requires CSRF and matching `Origin` on mutations, and keeps secret values write-only.
+- The web console binds only to `127.0.0.1`, requires `/dev/tty` owner authentication before binding (ignoring `CLAVELY_API_KEY`), requires a separate owner-password login over loopback for an in-memory `X-Clavely-Session` header, requires CSRF and matching `Origin` on mutations, and keeps secret values write-only.
 
 What clavely does not prevent:
 

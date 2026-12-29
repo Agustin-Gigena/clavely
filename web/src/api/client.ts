@@ -6,6 +6,7 @@ import type {
   GrantInput,
   KeyInput,
   KeyWithToken,
+  LoginInfo,
   SecretMetadata,
   SessionInfo,
   UpdateSecretInput,
@@ -13,9 +14,14 @@ import type {
 } from "./types";
 
 let csrfToken: string | null = null;
+let sessionToken: string | null = null;
 
 export function setCsrfToken(value: string | null) {
   csrfToken = value;
+}
+
+export function setSessionToken(value: string | null) {
+  sessionToken = value;
 }
 
 export class ApiError extends Error {
@@ -27,6 +33,7 @@ export class ApiError extends Error {
 
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
+  if (sessionToken) headers.set("X-Clavely-Session", sessionToken);
   if (!headers.has("Content-Type") && init.body) headers.set("Content-Type", "application/json");
   if (init.method && !["GET", "HEAD", "OPTIONS"].includes(init.method.toUpperCase()) && csrfToken) {
     headers.set("X-Clavely-CSRF", csrfToken);
@@ -51,12 +58,19 @@ export async function getSession(): Promise<SessionInfo> {
 }
 
 export async function loginOwner(ownerPassword: string): Promise<SessionInfo> {
-  const info = await apiFetch<SessionInfo>("/api/session", {
+  const info = await apiFetch<LoginInfo>("/api/session", {
     method: "POST",
     body: JSON.stringify({ owner_password: ownerPassword }),
   });
+  setSessionToken(info.session_token);
   setCsrfToken(info.csrf_token);
-  return info;
+  return {
+    authenticated: info.authenticated,
+    csrf_token: info.csrf_token,
+    version: info.version,
+    storage_mode: info.storage_mode,
+    default_approval: info.default_approval,
+  };
 }
 
 export function listSecrets(folder?: string): Promise<SecretMetadata[]> {
