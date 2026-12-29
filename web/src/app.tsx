@@ -50,7 +50,7 @@ export function AppShell({ info }: { info: SessionInfo }) {
 
   let content;
   if (location.path === "/overview") {
-    content = <OverviewPage info={info} />;
+    content = <OverviewPage info={info} onNavigate={navigate} />;
   } else if (location.path === "/secrets") {
     content = <SecretsPage info={info} folder={folderFromSearch(location.search)} />;
   } else if (location.path === "/folders") {

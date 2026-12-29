@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { getHistory } from "../api/client";
 import type { UsageRecord } from "../api/types";
+import { PageHeader } from "../components/PageHeader";
 
 function describeError(error: unknown): string {
   const raw = error instanceof Error && error.message ? error.message : "Request failed";
@@ -50,12 +51,11 @@ export function HistoryPage() {
 
   return (
     <section class="page" aria-labelledby="page-title">
-      <div class="page-header">
-        <div>
-          <h1 id="page-title">History</h1>
-          <p class="page-subtitle">Recorded secret usage, newest first.</p>
-        </div>
-      </div>
+      <PageHeader
+        kicker="Audit trail"
+        title="History"
+        subtitle="Recorded secret usage, newest first. Values are never stored."
+      />
 
       <div class="stack">
         <form class="toolbar" onSubmit={submitFilter}>
@@ -111,7 +111,7 @@ export function HistoryPage() {
               : `No usage recorded for "${appliedSecret}".`}
           </p>
         ) : (
-          <div class="panel table-panel">
+          <div class="section">
             <div class="table-wrap">
               <table class="table">
                 <thead>

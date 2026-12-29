@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { createKey, deleteKey, grantKey, listKeys, revokeKey, rotateKey } from "../api/client";
 import type { ApiKeySummary, GrantInput } from "../api/types";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { PageHeader } from "../components/PageHeader";
 import { TokenModal } from "../components/TokenModal";
 
 interface ScopeState {
@@ -383,15 +384,13 @@ export function ApiKeysPage() {
 
   return (
     <section class="page" aria-labelledby="page-title">
-      <div class="page-header">
-        <div>
-          <h1 id="page-title" ref={pageTitleRef} tabIndex={-1}>
-            API keys
-          </h1>
-          <p class="page-subtitle">
-            Scoped tokens. Tokens are shown once at creation and never listed.
-          </p>
-        </div>
+      <PageHeader
+        kicker="Scoped access"
+        title="API keys"
+        subtitle="Scoped tokens. Tokens are shown once at creation and never listed."
+        titleRef={pageTitleRef}
+        titleTabIndex={-1}
+      >
         <button
           type="button"
           class="btn btn-primary"
@@ -400,7 +399,7 @@ export function ApiKeysPage() {
         >
           New key
         </button>
-      </div>
+      </PageHeader>
 
       <div class="stack">
         {error && (

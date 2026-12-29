@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import { changePassword } from "../api/client";
 import type { SessionInfo } from "../api/types";
+import { PageHeader } from "../components/PageHeader";
 
 function describeError(error: unknown, nextStep: string): string {
   const raw = error instanceof Error && error.message ? error.message : "Request failed";
@@ -48,16 +49,22 @@ export function SettingsPage({ info }: { info: SessionInfo }) {
 
   return (
     <section class="page" aria-labelledby="page-title">
-      <div class="page-header">
-        <div>
-          <h1 id="page-title">Settings</h1>
-          <p class="page-subtitle">Session defaults and owner credentials.</p>
-        </div>
-      </div>
+      <PageHeader
+        kicker="Console settings"
+        title="Settings"
+        subtitle="Session defaults and owner credentials."
+      />
 
       <div class="stack">
         <section class="panel" aria-labelledby="session-info-title">
-          <h2 id="session-info-title">Session</h2>
+          <div class="section-head">
+            <div>
+              <h2 id="session-info-title" class="section-title">
+                Session
+              </h2>
+              <p class="section-sub">Read-only information about this vault session.</p>
+            </div>
+          </div>
           <dl class="detail-list">
             <dt>Version</dt>
             <dd class="mono">{info.version}</dd>
@@ -69,7 +76,14 @@ export function SettingsPage({ info }: { info: SessionInfo }) {
         </section>
 
         <section class="panel" aria-labelledby="owner-password-title">
-          <h2 id="owner-password-title">Owner password</h2>
+          <div class="section-head">
+            <div>
+              <h2 id="owner-password-title" class="section-title">
+                Owner password
+              </h2>
+              <p class="section-sub">Credentials for unlocking the vault from the CLI.</p>
+            </div>
+          </div>
           <p class="hint">
             Changing the owner password requires the current password. The new password must be at
             least 12 characters.

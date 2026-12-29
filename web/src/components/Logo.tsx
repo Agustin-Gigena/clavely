@@ -1,4 +1,4 @@
-export function Logo() {
+export function Logo({ subtitle }: { subtitle?: string }) {
   return (
     <span class="logo" role="img" aria-label="clavely">
       <svg
@@ -94,7 +94,10 @@ export function Logo() {
           stroke-linecap="round"
         />
       </svg>
-      <span class="logo-wordmark">clavely</span>
+      <span class="logo-text">
+        <span class="logo-wordmark">clavely</span>
+        {subtitle && <span class="logo-sub">{subtitle}</span>}
+      </span>
     </span>
   );
 }

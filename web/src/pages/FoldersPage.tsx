@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { getFolders } from "../api/client";
 import type { FolderSummary } from "../api/types";
+import { PageHeader } from "../components/PageHeader";
 
 interface FolderNode {
   folder: string;
@@ -125,12 +126,11 @@ export function FoldersPage({ onNavigate }: { onNavigate: (href: string) => void
 
   return (
     <section class="page" aria-labelledby="page-title">
-      <div class="page-header">
-        <div>
-          <h1 id="page-title">Folders</h1>
-          <p class="page-subtitle">Folder summaries grouped by path. Select a folder to view its secrets.</p>
-        </div>
-      </div>
+      <PageHeader
+        kicker="Vault structure"
+        title="Folders"
+        subtitle="Folder summaries grouped by path. Select a folder to view its secrets."
+      />
 
       {loadError ? (
         <div class="panel error-panel">
@@ -151,6 +151,12 @@ export function FoldersPage({ onNavigate }: { onNavigate: (href: string) => void
         </p>
       ) : (
         <div class="panel">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">Folder tree</h2>
+              <p class="section-sub">Paths are created by placing secrets in folders.</p>
+            </div>
+          </div>
           <ul class="folder-tree">
             <FolderTreeItem node={buildFolderTree(folders)} onNavigate={onNavigate} />
           </ul>

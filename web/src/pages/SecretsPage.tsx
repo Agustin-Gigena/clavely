@@ -7,6 +7,7 @@ import type {
   SessionInfo,
 } from "../api/types";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { PageHeader } from "../components/PageHeader";
 
 const APPROVAL_LABELS: Record<Approval, string> = { ask: "Ask", auto: "Auto" };
 const SOURCE_LABELS: Record<SecretMetadata["source"], string> = {
@@ -194,6 +195,16 @@ export function SecretsPage({ info, folder }: { info: SessionInfo; folder?: stri
     });
   };
 
+  const closeDetails = () => {
+    if (busy) return;
+    setSelectedName(null);
+    setDetail(null);
+    setReplaceForm(null);
+    setConfirmReplace(false);
+    setError(null);
+    setNotice(null);
+  };
+
   const submitCreate = async (event: Event) => {
     event.preventDefault();
     if (!createForm || busy) return;
@@ -351,15 +362,20 @@ export function SecretsPage({ info, folder }: { info: SessionInfo; folder?: stri
     secrets ?? [],
     createForm?.folder ?? detail?.folder ?? ""
   );
+  const folderSuggestions = folderOptions.filter((option) => option !== "");
   const filterFolderOptions = buildFolderOptions(secrets ?? [], folderFilter);
+  const filterCount = (value: Filter) =>
+    (secrets ?? []).filter((secret) => matchesFilter(secret, value)).length;
 
   return (
     <section class="page" aria-labelledby="page-title">
-      <div class="page-header">
-        <div>
-          <h1 id="page-title" ref={pageTitleRef} tabIndex={-1}>Secrets</h1>
-          <p class="page-subtitle">Metadata only. Secret values are write-only.</p>
-        </div>
+      <PageHeader
+        kicker="Secret inventory"
+        title="Secrets"
+        subtitle="Manage names, descriptions, folders and access rules. Values are write-only."
+        titleRef={pageTitleRef}
+        titleTabIndex={-1}
+      >
         <button
           type="button"
           class="btn btn-primary"
@@ -368,7 +384,7 @@ export function SecretsPage({ info, folder }: { info: SessionInfo; folder?: stri
         >
           New secret
         </button>
-      </div>
+      </PageHeader>
 
       <div class="stack">
         {error && (
@@ -401,6 +417,11 @@ export function SecretsPage({ info, folder }: { info: SessionInfo; folder?: stri
           </p>
         ) : (
           <>
+            <datalist id="secret-folder-options">
+              {folderSuggestions.map((folder) => (
+                <option key={folder} value={folder} />
+              ))}
+            </datalist>
             {createForm && (
               <section class="panel form-panel" aria-labelledby="new-secret-title">
                 <h2 id="new-secret-title">New secret</h2>
@@ -421,23 +442,20 @@ export function SecretsPage({ info, folder }: { info: SessionInfo; folder?: stri
                     </div>
                     <div class="field">
                       <label for="new-secret-folder">Folder</label>
-                      <select
+                      <input
                         id="new-secret-folder"
+                        type="text"
+                        list="secret-folder-options"
+                        placeholder="Root (leave empty) or path"
                         value={createForm.folder}
-                        onChange={(event) =>
+                        onInput={(event) =>
                           setCreateForm((previous) =>
                             previous
                               ? { ...previous, folder: event.currentTarget.value }
                               : previous
                           )
                         }
-                      >
-                        {folderOptions.map((folder) => (
-                          <option key={folder} value={folder}>
-                            {displayFolder(folder)}
-                          </option>
-                        ))}
-                      </select>
+                      />
                     </div>
                     <div class="field">
                       <label for="new-secret-approval">Approval</label>
@@ -535,17 +553,32 @@ export function SecretsPage({ info, folder }: { info: SessionInfo; folder?: stri
             )}
 
             <div class="toolbar">
-              <div class="field search-field">
+              <div class="search">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  aria-hidden="true"
+                >
+                  <circle cx="11" cy="11" r="6" />
+                  <path d="M16 16l4 4" />
+                </svg>
+                <label class="sr-only" for="secrets-search">
+                  Search secrets
+                </label>
                 <input
+                  id="secrets-search"
                   type="search"
-                  aria-label="Search secrets"
-                  placeholder="Search secrets"
+                  placeholder="Search secrets, descriptions, folders…"
                   value={query}
                   onInput={(event) => setQuery(event.currentTarget.value)}
                 />
               </div>
               <div class="field folder-filter-field">
-                <label for="secrets-folder-filter">Filter by folder</label>
+                <label class="sr-only" for="secrets-folder-filter">
+                  Filter by folder
+                </label>
                 <select
                   id="secrets-folder-filter"
                   value={folderFilter}
@@ -563,11 +596,11 @@ export function SecretsPage({ info, folder }: { info: SessionInfo; folder?: stri
                   <button
                     key={item.value}
                     type="button"
-                    class="btn filter-btn"
+                    class="filter-btn"
                     aria-pressed={filter === item.value}
                     onClick={() => setFilter(item.value)}
                   >
-                    {item.label}
+                    {item.label} {filterCount(item.value)}
                   </button>
                 ))}
               </div>
@@ -581,13 +614,12 @@ export function SecretsPage({ info, folder }: { info: SessionInfo; folder?: stri
               <p class="panel empty-state">No secrets match the current search and filters.</p>
             ) : (
               <div class="secrets-layout">
-                <div class="panel table-panel">
+                <div class="section">
                   <div class="table-wrap">
                     <table class="table">
                       <thead>
                         <tr>
-                          <th>Name</th>
-                          <th>Description</th>
+                          <th>Secret</th>
                           <th>Folder</th>
                           <th>Approval</th>
                           <th>Source</th>
@@ -602,21 +634,29 @@ export function SecretsPage({ info, folder }: { info: SessionInfo; folder?: stri
                             <td>
                               <button
                                 type="button"
-                                class="table-link"
+                                class="table-link secret-name"
                                 aria-pressed={selectedName === secret.name}
                                 onClick={() => selectSecret(secret)}
                                 disabled={busy}
                               >
                                 {secret.name}
                               </button>
-                            </td>
-                            <td>{secret.description || "—"}</td>
-                            <td>{displayFolder(secret.folder)}</td>
-                            <td>
-                              <span class="badge">{APPROVAL_LABELS[secret.approval]}</span>
+                              <span class="secret-desc">
+                                {secret.description || "No description"}
+                              </span>
                             </td>
                             <td>
-                              <span class="badge">{SOURCE_LABELS[secret.source]}</span>
+                              <span class="folder">{displayFolder(secret.folder)}</span>
+                            </td>
+                            <td>
+                              <span class={`state-${secret.approval}`}>
+                                {APPROVAL_LABELS[secret.approval]}
+                              </span>
+                            </td>
+                            <td>
+                              <span class={`source-${secret.source === "local" ? "local" : "bw"}`}>
+                                {SOURCE_LABELS[secret.source]}
+                              </span>
                             </td>
                           </tr>
                         ))}
@@ -626,86 +666,126 @@ export function SecretsPage({ info, folder }: { info: SessionInfo; folder?: stri
                 </div>
 
                 {selected && detail && (
-                  <section class="panel detail-panel" aria-labelledby="secret-detail-title">
-                    <div class="panel-header">
-                      <h2 id="secret-detail-title">{selected.name}</h2>
-                      <span class="badge">{SOURCE_LABELS[selected.source]}</span>
+                  <section class="detail-panel" aria-labelledby="secret-detail-title">
+                    <div class="detail-head">
+                      <div>
+                        <h2 id="secret-detail-title" class="detail-name">
+                          {selected.name}
+                        </h2>
+                        <p class="detail-desc">{selected.description || "No description"}</p>
+                      </div>
+                      <button
+                        type="button"
+                        class="close"
+                        aria-label="Close details"
+                        onClick={closeDetails}
+                        disabled={busy}
+                      >
+                        ×
+                      </button>
                     </div>
-                    <p class="write-only-notice">
-                      Secret values are write-only and are never displayed. Choose Replace value to
-                      set a new one.
-                    </p>
                     <form class="form" onSubmit={submitDetail}>
-                      <div class="form-grid">
-                        <div class="field">
-                          <label for="detail-description">Description</label>
-                          <input
-                            id="detail-description"
-                            type="text"
-                            value={detail.description}
-                            disabled={busy}
-                            onInput={(event) =>
-                              setDetail((previous) =>
-                                previous
-                                  ? { ...previous, description: event.currentTarget.value }
-                                  : previous
-                              )
-                            }
-                          />
-                        </div>
-                        <div class="field">
-                          <label for="detail-folder">Folder</label>
-                          <select
-                            id="detail-folder"
-                            value={detail.folder}
-                            disabled={busy}
-                            onChange={(event) =>
-                              setDetail((previous) =>
-                                previous
-                                  ? { ...previous, folder: event.currentTarget.value }
-                                  : previous
-                              )
-                            }
+                      <div class="field">
+                        <label for="detail-folder">Folder</label>
+                        <input
+                          id="detail-folder"
+                          type="text"
+                          list="secret-folder-options"
+                          placeholder="Root (leave empty) or path"
+                          value={detail.folder}
+                          disabled={busy}
+                          onInput={(event) =>
+                            setDetail((previous) =>
+                              previous
+                                ? { ...previous, folder: event.currentTarget.value }
+                                : previous
+                            )
+                          }
+                        />
+                      </div>
+                      <div class="field">
+                        <label for="detail-approval">Approval</label>
+                        <select
+                          id="detail-approval"
+                          value={detail.approval}
+                          disabled={busy}
+                          onChange={(event) =>
+                            setDetail((previous) =>
+                              previous
+                                ? {
+                                    ...previous,
+                                    approval: event.currentTarget.value as Approval,
+                                  }
+                                : previous
+                            )
+                          }
+                        >
+                          {(Object.keys(APPROVAL_LABELS) as Approval[]).map((approval) => (
+                            <option key={approval} value={approval}>
+                              {APPROVAL_LABELS[approval]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div class="field">
+                        <label>Source</label>
+                        <div class="source-static">
+                          <span
+                            class={`source-${
+                              selected.source === "local" ? "local" : "bw"
+                            }`}
                           >
-                            {folderOptions.map((folder) => (
-                              <option key={folder} value={folder}>
-                                {displayFolder(folder)}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <div class="field">
-                          <label for="detail-approval">Approval</label>
-                          <select
-                            id="detail-approval"
-                            value={detail.approval}
-                            disabled={busy}
-                            onChange={(event) =>
-                              setDetail((previous) =>
-                                previous
-                                  ? {
-                                      ...previous,
-                                      approval: event.currentTarget.value as Approval,
-                                    }
-                                  : previous
-                              )
-                            }
-                          >
-                            {(Object.keys(APPROVAL_LABELS) as Approval[]).map((approval) => (
-                              <option key={approval} value={approval}>
-                                {APPROVAL_LABELS[approval]}
-                              </option>
-                            ))}
-                          </select>
+                            {SOURCE_LABELS[selected.source]}
+                          </span>
+                          <span class="source-detail">
+                            {selected.source === "local"
+                              ? "XChaCha20-Poly1305"
+                              : "Bitwarden reference"}
+                          </span>
                         </div>
                       </div>
-                      <div class="form-actions">
-                        <button type="submit" class="btn btn-primary" disabled={busy}>
+                      <div class="field">
+                        <label for="detail-description">Description</label>
+                        <input
+                          id="detail-description"
+                          type="text"
+                          value={detail.description}
+                          disabled={busy}
+                          onInput={(event) =>
+                            setDetail((previous) =>
+                              previous
+                                ? { ...previous, description: event.currentTarget.value }
+                                : previous
+                            )
+                          }
+                        />
+                      </div>
+                      <div class="secret-state">
+                        <div class="state-title">
+                          <svg
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.8"
+                            aria-hidden="true"
+                          >
+                            <path d="M7 11V8a5 5 0 0 1 10 0v3" />
+                            <rect x="5" y="11" width="14" height="10" rx="2" />
+                          </svg>
+                          Value is write-only
+                        </div>
+                        <p>
+                          The UI never reads or displays this value. Replacing it sends a new
+                          value once over localhost, and the vault encrypts it on disk.
+                        </p>
+                      </div>
+                      <div class="detail-actions">
+                        <button type="submit" class="btn" disabled={busy}>
                           Save changes
                         </button>
                         <button
                           type="button"
-                          class="btn"
+                          class="btn btn-primary"
                           onClick={openReplace}
                           disabled={busy}
                         >

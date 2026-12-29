@@ -18,12 +18,20 @@ export function TokenModal({ keyName, token, onClose }: TokenModalProps) {
     copyRef.current?.focus();
     return () => {
       queueMicrotask(() => {
-        if (previousFocus && previousFocus.isConnected) {
+        if (
+          previousFocus &&
+          previousFocus !== document.body &&
+          previousFocus !== document.documentElement &&
+          previousFocus.isConnected
+        ) {
           previousFocus.focus();
           return;
         }
         const fallback = document.querySelector<HTMLElement>("main h1");
-        if (fallback) fallback.focus();
+        if (fallback) {
+          if (!fallback.hasAttribute("tabindex")) fallback.tabIndex = -1;
+          fallback.focus();
+        }
       });
     };
   }, []);
@@ -67,7 +75,7 @@ export function TokenModal({ keyName, token, onClose }: TokenModalProps) {
     <div class="dialog-backdrop">
       <div
         ref={dialogRef}
-        class="dialog"
+        class="dialog dialog-wide"
         role="dialog"
         aria-modal="true"
         aria-labelledby="token-modal-title"

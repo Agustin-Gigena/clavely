@@ -264,10 +264,91 @@ describe("SecretsPage", () => {
       "Unsaved description"
     );
     expect((screen.getByLabelText("Approval") as HTMLSelectElement).value).toBe("auto");
-    expect((screen.getByLabelText("Folder") as HTMLSelectElement).value).toBe("ai");
+    expect((screen.getByLabelText("Folder") as HTMLInputElement).value).toBe("ai");
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Secrets" }))
     );
+  });
+
+  test("new secret accepts a new folder path backed by the folder datalist", async () => {
+    api.listSecrets.mockResolvedValue([]);
+    api.createSecret.mockResolvedValue(
+      metadata({ name: "DEPLOY_TOKEN", description: "", folder: "work/clients/acme" })
+    );
+
+    render(<SecretsPage info={session} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "New secret" }));
+    const folderInput = screen.getByLabelText("Folder") as HTMLInputElement;
+    expect(folderInput.type).toBe("text");
+    expect(folderInput.getAttribute("list")).toBe("secret-folder-options");
+    fireEvent.input(screen.getByLabelText("Secret name"), {
+      target: { value: "DEPLOY_TOKEN" },
+    });
+    fireEvent.input(folderInput, { target: { value: "work/clients/acme" } });
+    fireEvent.input(screen.getByLabelText("Secret value"), { target: { value: "deploy-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create secret" }));
+
+    await waitFor(() =>
+      expect(api.createSecret).toHaveBeenCalledWith({
+        name: "DEPLOY_TOKEN",
+        description: "",
+        folder: "work/clients/acme",
+        approval: "ask",
+        value: "deploy-secret",
+      })
+    );
+    await screen.findByRole("button", { name: "DEPLOY_TOKEN" });
+    expect(screen.queryByText("deploy-secret")).toBeNull();
+  });
+
+  test("secret details move to a new or parent folder path and list existing folders", async () => {
+    api.listSecrets.mockResolvedValue([
+      metadata({ name: "openai", folder: "work/clients/acme" }),
+      metadata({ name: "other", folder: "work" }),
+    ]);
+    api.updateSecret.mockResolvedValue(metadata({ folder: "work/clients/acme/new" }));
+
+    render(<SecretsPage info={session} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "openai" }));
+    const folderInput = screen.getByLabelText("Folder") as HTMLInputElement;
+    expect(folderInput.value).toBe("work/clients/acme");
+    const options = document.getElementById("secret-folder-options");
+    expect(options?.querySelector('option[value="work"]')).toBeTruthy();
+    expect(options?.querySelector('option[value="work/clients/acme"]')).toBeTruthy();
+    expect(options?.querySelector('option[value="work/clients/acme/new"]')).toBeNull();
+
+    fireEvent.input(folderInput, { target: { value: "work/clients/acme/new" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      expect(api.updateSecret).toHaveBeenCalledWith("openai", {
+        description: "API credentials",
+        folder: "work/clients/acme/new",
+        approval: "ask",
+      })
+    );
+    await waitFor(() => expect(folderInput.value).toBe("work/clients/acme/new"));
+  });
+
+  test("server folder validation errors are shown inline and keep the entered path", async () => {
+    api.listSecrets.mockResolvedValue([]);
+    api.createSecret.mockRejectedValue(new Error("folder path is invalid"));
+
+    render(<SecretsPage info={session} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "New secret" }));
+    fireEvent.input(screen.getByLabelText("Secret name"), { target: { value: "BAD_FOLDER" } });
+    fireEvent.input(screen.getByLabelText("Folder"), { target: { value: "bad//path" } });
+    fireEvent.input(screen.getByLabelText("Secret value"), { target: { value: "secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create secret" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("folder path is invalid");
+    expect(alert.textContent).toMatch(/try again/i);
+    expect((screen.getByLabelText("Folder") as HTMLInputElement).value).toBe("bad//path");
+    expect((screen.getByLabelText("Secret value") as HTMLInputElement).value).toBe("");
   });
 
   test("focus moves to the page heading when delete succeeds and removes the trigger", async () => {
