@@ -3,7 +3,7 @@ use std::io::{IsTerminal, Read};
 use zeroize::Zeroizing;
 
 use crate::access::{self, AccessError};
-use crate::app::{self, sync_key_wraps, App, AppError};
+use crate::app::{self, App, AppError};
 use crate::approval::{self, TtyPrompter};
 use crate::keystore;
 use crate::providers::KeyMaterial;
@@ -338,7 +338,9 @@ fn map_access_error(err: AccessError) -> CliError {
 }
 
 fn map_service_error(err: ServiceError) -> CliError {
-    let code = match &err {
+    match err {
+        ServiceError::Vault(err) => map_vault_error(err),
+        ServiceError::App(err) => map_app_error(err),
         ServiceError::InvalidInput(_)
         | ServiceError::SecretNotFound(_)
         | ServiceError::KeyNotFound(_)
@@ -346,10 +348,8 @@ fn map_service_error(err: ServiceError) -> CliError {
         | ServiceError::EmptyScopes
         | ServiceError::OwnerAuthFailed
         | ServiceError::WeakOwnerPassword
-        | ServiceError::Access(_) => 2,
-        ServiceError::Vault(_) | ServiceError::App(_) => 5,
-    };
-    CliError::new(code, err.to_string())
+        | ServiceError::Access(_) => CliError::new(2, err.to_string()),
+    }
 }
 
 fn read_stdin_line() -> Result<String, CliError> {
@@ -726,20 +726,9 @@ fn require_owner(vault: &Vault) -> Result<(), CliError> {
 fn cmd_key_create(name: &str, secrets: &[String], folders: &[String]) -> Result<i32, CliError> {
     let app = open_app()?;
     require_owner(&app.vault)?;
-    let generated = access::generate_api_key();
-    let key_id = app
-        .vault
-        .key_create(
-            name,
-            &generated.hash,
-            &generated.public_key,
-            secrets,
-            folders,
-        )
-        .map_err(map_vault_error)?;
-    sync_key_wraps(&app.vault, &app.cipher, key_id, &generated.public_key)
-        .map_err(map_app_error)?;
-    println!("{}", generated.token);
+    let (_, token) =
+        service::create_key(&app, name, secrets, folders).map_err(map_service_error)?;
+    println!("{token}");
     eprintln!("clavely: save this API key now; it will not be shown again");
     Ok(0)
 }
@@ -781,30 +770,10 @@ fn cmd_key_list(json: bool) -> Result<i32, CliError> {
     Ok(0)
 }
 
-fn key_public_key_for_sync(name: &str, public_key: Option<Vec<u8>>) -> Result<[u8; 32], CliError> {
-    match public_key {
-        Some(bytes) => bytes.try_into().map_err(|_| {
-            CliError::new(5, format!("invalid public key stored for API key: {name}"))
-        }),
-        None => Err(CliError::new(
-            5,
-            format!("API key {name} has no capability public key; run `clavely key rotate {name}` first"),
-        )),
-    }
-}
-
 fn cmd_key_grant(name: &str, secrets: &[String], folders: &[String]) -> Result<i32, CliError> {
     let app = open_app()?;
     require_owner(&app.vault)?;
-    let (key_id, public_key) = app
-        .vault
-        .key_id_and_public_key(name)
-        .map_err(map_vault_error)?;
-    let public_key = key_public_key_for_sync(name, public_key)?;
-    app.vault
-        .key_grant(name, secrets, folders)
-        .map_err(map_vault_error)?;
-    sync_key_wraps(&app.vault, &app.cipher, key_id, &public_key).map_err(map_app_error)?;
+    service::grant_key(&app, name, secrets, folders).map_err(map_service_error)?;
     println!("updated {name}");
     Ok(0)
 }
@@ -812,23 +781,7 @@ fn cmd_key_grant(name: &str, secrets: &[String], folders: &[String]) -> Result<i
 fn cmd_key_revoke(name: &str, secrets: &[String], folders: &[String]) -> Result<i32, CliError> {
     let app = open_app()?;
     require_owner(&app.vault)?;
-    let (key_id, public_key) = app
-        .vault
-        .key_id_and_public_key(name)
-        .map_err(map_vault_error)?;
-    app.vault
-        .key_revoke(name, secrets, folders)
-        .map_err(map_vault_error)?;
-    if let Some(public_key) = public_key {
-        let public_key: [u8; 32] = public_key.try_into().map_err(|_| {
-            CliError::new(5, format!("invalid public key stored for API key: {name}"))
-        })?;
-        sync_key_wraps(&app.vault, &app.cipher, key_id, &public_key).map_err(map_app_error)?;
-    } else {
-        app.vault
-            .delete_key_wraps_for_key(key_id)
-            .map_err(map_vault_error)?;
-    }
+    service::revoke_key(&app, name, secrets, folders).map_err(map_service_error)?;
     println!("updated {name}");
     Ok(0)
 }
@@ -836,9 +789,7 @@ fn cmd_key_revoke(name: &str, secrets: &[String], folders: &[String]) -> Result<
 fn cmd_key_delete(name: &str) -> Result<i32, CliError> {
     let app = open_app()?;
     require_owner(&app.vault)?;
-    if !app.vault.key_delete(name).map_err(map_vault_error)? {
-        return Err(CliError::new(2, format!("no such key: {name}")));
-    }
+    service::delete_key(&app, name).map_err(map_service_error)?;
     println!("deleted {name}");
     Ok(0)
 }
@@ -846,14 +797,8 @@ fn cmd_key_delete(name: &str) -> Result<i32, CliError> {
 fn cmd_key_rotate(name: &str) -> Result<i32, CliError> {
     let app = open_app()?;
     require_owner(&app.vault)?;
-    let generated = access::generate_api_key();
-    let key_id = app
-        .vault
-        .key_rotate(name, &generated.hash, &generated.public_key)
-        .map_err(map_vault_error)?;
-    sync_key_wraps(&app.vault, &app.cipher, key_id, &generated.public_key)
-        .map_err(map_app_error)?;
-    println!("{}", generated.token);
+    let (_, token) = service::rotate_key(&app, name).map_err(map_service_error)?;
+    println!("{token}");
     eprintln!("clavely: save this API key now; it will not be shown again");
     Ok(0)
 }

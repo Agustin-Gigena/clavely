@@ -2,10 +2,12 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 use crate::access::{self, AccessError};
-use crate::app::{sync_secret_wraps, App, AppError};
+use crate::app::{sync_key_wraps, sync_secret_wraps, App, AppError};
 use crate::crypto::{owner_wrap_context, Cipher};
 use crate::providers;
-use crate::vault::{Approval, NewSecret, SecretMetadata, SecretValue, VaultError};
+use crate::vault::{
+    ApiKeySummary, Approval, NewSecret, SecretMetadata, SecretValue, VaultError,
+};
 
 #[derive(Debug, Error)]
 pub enum ServiceError {
@@ -177,4 +179,104 @@ pub fn remove_secret(app: &App, name: &str) -> Result<(), ServiceError> {
     } else {
         Err(ServiceError::SecretNotFound(name.to_string()))
     }
+}
+
+fn key_summary(app: &App, name: &str) -> Result<ApiKeySummary, ServiceError> {
+    app.vault
+        .key_list()?
+        .into_iter()
+        .find(|key| key.name == name)
+        .ok_or_else(|| ServiceError::KeyNotFound(name.to_string()))
+}
+
+fn public_key_for_sync(name: &str, public_key: Option<Vec<u8>>) -> Result<[u8; 32], ServiceError> {
+    public_key
+        .ok_or_else(|| {
+            ServiceError::InvalidInput(format!(
+                "API key {name} has no capability public key; rotate it first"
+            ))
+        })?
+        .try_into()
+        .map_err(|_| ServiceError::InvalidInput(format!("invalid public key for API key: {name}")))
+}
+
+pub fn create_key(
+    app: &App,
+    name: &str,
+    secrets: &[String],
+    folders: &[String],
+) -> Result<(ApiKeySummary, String), ServiceError> {
+    access::validate_key_name(name)
+        .map_err(|_| ServiceError::InvalidInput("invalid key name".into()))?;
+    let generated = access::generate_api_key();
+    let key_id = app
+        .vault
+        .key_create(name, &generated.hash, &generated.public_key, secrets, folders)?;
+    sync_key_wraps(&app.vault, &app.cipher, key_id, &generated.public_key)?;
+    Ok((key_summary(app, name)?, generated.token))
+}
+
+pub fn grant_key(
+    app: &App,
+    name: &str,
+    secrets: &[String],
+    folders: &[String],
+) -> Result<ApiKeySummary, ServiceError> {
+    let (key_id, public_key) = app.vault.key_id_and_public_key(name)?;
+    let public_key = public_key_for_sync(name, public_key)?;
+    app.vault.key_grant(name, secrets, folders)?;
+    sync_key_wraps(&app.vault, &app.cipher, key_id, &public_key)?;
+    key_summary(app, name)
+}
+
+pub fn revoke_key(
+    app: &App,
+    name: &str,
+    secrets: &[String],
+    folders: &[String],
+) -> Result<ApiKeySummary, ServiceError> {
+    let (key_id, public_key) = app.vault.key_id_and_public_key(name)?;
+    app.vault.key_revoke(name, secrets, folders)?;
+    if let Some(public_key) = public_key {
+        let public_key: [u8; 32] = public_key.try_into().map_err(|_| {
+            ServiceError::InvalidInput(format!("invalid public key for API key: {name}"))
+        })?;
+        sync_key_wraps(&app.vault, &app.cipher, key_id, &public_key)?;
+    } else {
+        app.vault.delete_key_wraps_for_key(key_id)?;
+    }
+    key_summary(app, name)
+}
+
+pub fn rotate_key(app: &App, name: &str) -> Result<(ApiKeySummary, String), ServiceError> {
+    let generated = access::generate_api_key();
+    let key_id = app
+        .vault
+        .key_rotate(name, &generated.hash, &generated.public_key)?;
+    sync_key_wraps(&app.vault, &app.cipher, key_id, &generated.public_key)?;
+    Ok((key_summary(app, name)?, generated.token))
+}
+
+pub fn delete_key(app: &App, name: &str) -> Result<(), ServiceError> {
+    if app.vault.key_delete(name)? {
+        Ok(())
+    } else {
+        Err(ServiceError::KeyNotFound(name.to_string()))
+    }
+}
+
+pub fn change_owner_password(
+    app: &App,
+    current: &str,
+    new: &str,
+) -> Result<(), ServiceError> {
+    let Some(hash) = app.vault.owner_password_hash()? else {
+        return Err(ServiceError::OwnerAuthFailed);
+    };
+    if !access::verify_owner_password(&hash, current) {
+        return Err(ServiceError::OwnerAuthFailed);
+    }
+    let new_hash = access::hash_owner_password(new)?;
+    app.vault.set_owner_password_hash(&new_hash)?;
+    Ok(())
 }
