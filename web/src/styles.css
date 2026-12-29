@@ -423,6 +423,8 @@ textarea {
 /* Panels and sections */
 .panel,
 .section {
+  min-width: 0;
+  max-width: 100%;
   border: 1px solid var(--color-hairline-soft);
   border-radius: var(--radius-panel);
   background: var(--color-panel);
@@ -506,6 +508,8 @@ textarea {
 
 /* Tables */
 .table-wrap {
+  width: 100%;
+  max-width: 100%;
   overflow-x: auto;
 }
 
@@ -679,8 +683,30 @@ textarea {
 
 .overview-grid {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-items: start;
+}
+
+.secrets-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.page,
+.stack,
+.overview-grid,
+.secrets-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.page > *,
+.stack > *,
+.overview-grid > *,
+.secrets-layout > * {
+  min-width: 0;
 }
 
 .key-list {
@@ -689,7 +715,7 @@ textarea {
 
 .key-row {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 4px 10px;
   padding: 11px 0;
   border-bottom: 1px solid rgba(125, 211, 252, 0.07);
@@ -1377,15 +1403,9 @@ textarea {
   }
 }
 
-.secrets-layout {
-  display: grid;
-  gap: 16px;
-  align-items: start;
-}
-
 @media (max-width: 767px) {
   .app-shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .sidebar {
@@ -1455,6 +1475,10 @@ textarea {
   }
 
   .detail-panel {
+    min-width: 0;
+  }
+
+  .page-header > div {
     min-width: 0;
   }
 }
