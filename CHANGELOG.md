@@ -2,6 +2,12 @@
 
 All notable changes to clavely are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/). While on 0.x, MINOR increments cover features and breaking changes.
 
+## [0.6.3] - 2026-12-29
+
+### Changed
+
+- Selecting a folder in the API key scope picker now selects all of its subfolders; unselecting a child clears its ancestor folders so parent grants remain consistent.
+
 ## [0.6.2] - 2026-12-29
 
 ### Changed
