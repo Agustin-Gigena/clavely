@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "preact/hooks";
 import type { SessionInfo } from "./api/types";
 import { SessionGate } from "./components/SessionGate";
 import { NAV_ITEMS, Sidebar } from "./components/Sidebar";
+import { OverviewPage } from "./pages/OverviewPage";
+import { SecretsPage } from "./pages/SecretsPage";
 
 function normalizePath(pathname: string): string {
   if (pathname === "" || pathname === "/") return "/overview";
@@ -27,27 +29,35 @@ export function AppShell({ info }: { info: SessionInfo }) {
   }, []);
 
   const page = NAV_ITEMS.find((item) => item.href === route);
+  let content;
+  if (route === "/overview") {
+    content = <OverviewPage info={info} />;
+  } else if (route === "/secrets") {
+    content = <SecretsPage info={info} />;
+  } else if (page) {
+    content = (
+      <section class="page" aria-labelledby="page-title">
+        <h1 id="page-title">{page.label}</h1>
+        <p class="page-placeholder">
+          <code>{route}</code>
+        </p>
+      </section>
+    );
+  } else {
+    content = (
+      <section class="page" aria-labelledby="page-title">
+        <h1 id="page-title">Page not found</h1>
+        <p class="page-placeholder">
+          No screen is available at <code>{route}</code>.
+        </p>
+      </section>
+    );
+  }
 
   return (
     <div class="app-shell">
       <Sidebar info={info} currentRoute={route} onNavigate={navigate} />
-      <main class="shell-main">
-        {page ? (
-          <section class="page" aria-labelledby="page-title">
-            <h1 id="page-title">{page.label}</h1>
-            <p class="page-placeholder">
-              <code>{route}</code>
-            </p>
-          </section>
-        ) : (
-          <section class="page" aria-labelledby="page-title">
-            <h1 id="page-title">Page not found</h1>
-            <p class="page-placeholder">
-              No screen is available at <code>{route}</code>.
-            </p>
-          </section>
-        )}
-      </main>
+      <main class="shell-main">{content}</main>
     </div>
   );
 }
