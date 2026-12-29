@@ -3,13 +3,13 @@ use std::io::{IsTerminal, Read};
 use zeroize::Zeroizing;
 
 use crate::access::{self, AccessError};
-use crate::app::{self, sync_key_wraps, sync_secret_wraps, App, AppError};
+use crate::app::{self, sync_key_wraps, App, AppError};
 use crate::approval::{self, TtyPrompter};
-use crate::crypto::{owner_wrap_context, Cipher};
 use crate::keystore;
-use crate::providers::{self, KeyMaterial};
+use crate::providers::KeyMaterial;
 use crate::run::{self, StdioSink};
-use crate::vault::{self, Approval, NewSecret, SecretValue, Settings, Source, Vault};
+use crate::service::{self, SecretSourceInput, ServiceError, SetSecretInput};
+use crate::vault::{self, Approval, Settings, Source, Vault};
 
 #[derive(Debug)]
 pub struct CliError {
@@ -337,6 +337,21 @@ fn map_access_error(err: AccessError) -> CliError {
     CliError::new(code, err.to_string())
 }
 
+fn map_service_error(err: ServiceError) -> CliError {
+    let code = match &err {
+        ServiceError::InvalidInput(_)
+        | ServiceError::SecretNotFound(_)
+        | ServiceError::KeyNotFound(_)
+        | ServiceError::KeyExists(_)
+        | ServiceError::EmptyScopes
+        | ServiceError::OwnerAuthFailed
+        | ServiceError::WeakOwnerPassword
+        | ServiceError::Access(_) => 2,
+        ServiceError::Vault(_) | ServiceError::App(_) => 5,
+    };
+    CliError::new(code, err.to_string())
+}
+
 fn read_stdin_line() -> Result<String, CliError> {
     let mut line = String::new();
     std::io::stdin()
@@ -471,82 +486,37 @@ fn cmd_set(
     local: bool,
     folder: Option<String>,
 ) -> Result<i32, CliError> {
-    vault::validate_secret_name(name)
-        .map_err(|_| CliError::new(2, format!("invalid secret name: {name}")))?;
     let app = open_app()?;
     require_owner(&app.vault)?;
-    let folder = match folder {
-        Some(path) => Some(
-            access::normalize_folder(&path)
-                .map_err(|_| CliError::new(2, "folder path is invalid"))?,
-        ),
-        None => None,
-    };
     let settings = app.vault.settings().map_err(map_vault_error)?;
-    let existing = app.vault.get(name).map_err(map_vault_error)?;
-    let target_folder = folder
-        .clone()
-        .or_else(|| existing.as_ref().map(|s| s.folder.clone()))
-        .unwrap_or_default();
-    let description = description
-        .or_else(|| existing.as_ref().map(|s| s.description.clone()))
-        .unwrap_or_default();
-    let policy: Approval = approval
-        .map(Into::into)
-        .or_else(|| existing.as_ref().map(|s| s.approval))
-        .unwrap_or(settings.default_approval);
-    let mut owner_wrap = None;
-    let value = if let Some(raw_ref) = from_bw {
+    let source = if let Some(raw_ref) = from_bw {
         if !settings.bitwarden_enabled {
             return Err(CliError::new(2, "Bitwarden is disabled for this vault"));
         }
         ensure_bitwarden_ready()?;
-        let reference = format!("bw:{}", raw_ref.trim_start_matches("bw:"));
-        providers::parse_bw_ref(&reference).map_err(|e| CliError::new(2, e.to_string()))?;
-        SecretValue::Bitwarden(reference)
+        SecretSourceInput::Bitwarden(raw_ref)
     } else if local || settings.default_source == Source::Local {
         if !settings.local_enabled {
             return Err(CliError::new(2, "local storage is disabled for this vault"));
         }
-        let value = read_secret_value(name)?;
-        let dek = Cipher::generate();
-        let dek_bytes = dek.key_bytes();
-        let blob = dek
-            .encrypt(name, &value)
-            .map_err(|e| CliError::new(5, e.to_string()))?;
-        let wrap = app
-            .cipher
-            .wrap_key(&owner_wrap_context(name), &dek_bytes)
-            .map_err(|e| CliError::new(5, e.to_string()))?;
-        owner_wrap = Some(wrap);
-        SecretValue::Local(blob)
+        SecretSourceInput::Local(read_secret_value(name)?)
     } else {
         return Err(CliError::new(
             2,
             "default source is Bitwarden; pass --from-bw \"item[/field]\"",
         ));
     };
-    app.vault
-        .upsert(&NewSecret {
-            name: name.to_string(),
+    service::set_secret(
+        &app,
+        SetSecretInput {
+            name: name.into(),
             description,
-            approval: policy,
-            value,
-        })
-        .map_err(map_vault_error)?;
-    if let Some(folder) = folder {
-        app.vault
-            .set_folder(name, &folder)
-            .map_err(map_vault_error)?;
-    }
-    if let Some(owner_wrap) = owner_wrap {
-        app.vault
-            .set_secret_key(name, &owner_wrap)
-            .map_err(map_vault_error)?;
-        sync_secret_wraps(&app.vault, &app.cipher, name, &target_folder).map_err(map_app_error)?;
-    } else {
-        app.vault.clear_secret_key(name).map_err(map_vault_error)?;
-    }
+            approval: approval.map(Into::into),
+            folder,
+            source,
+        },
+    )
+    .map_err(map_service_error)?;
     println!("stored {name}");
     Ok(0)
 }
@@ -626,24 +596,16 @@ fn cmd_list(json: bool, folder: Option<String>) -> Result<i32, CliError> {
 }
 
 fn cmd_move(name: &str, path: &str) -> Result<i32, CliError> {
-    let normalized =
-        access::normalize_folder(path).map_err(|_| CliError::new(2, "folder path is invalid"))?;
     let app = open_app()?;
     require_owner(&app.vault)?;
-    if !app
-        .vault
-        .set_folder(name, &normalized)
-        .map_err(map_vault_error)?
-    {
-        return Err(CliError::new(2, format!("no such secret: {name}")));
-    }
-    sync_secret_wraps(&app.vault, &app.cipher, name, &normalized).map_err(map_app_error)?;
+    let meta = service::update_secret(&app, name, None, Some(path.to_string()), None)
+        .map_err(map_service_error)?;
     println!(
         "moved {name} to {}",
-        if normalized.is_empty() {
+        if meta.folder.is_empty() {
             "/"
         } else {
-            &normalized
+            &meta.folder
         }
     );
     Ok(0)
@@ -674,13 +636,7 @@ fn cmd_folders(json: bool) -> Result<i32, CliError> {
 fn cmd_approval(name: &str, policy: Approval) -> Result<i32, CliError> {
     let app = open_app()?;
     require_owner(&app.vault)?;
-    if !app
-        .vault
-        .set_approval(name, policy)
-        .map_err(map_vault_error)?
-    {
-        return Err(CliError::new(2, format!("no such secret: {name}")));
-    }
+    service::update_secret(&app, name, None, None, Some(policy)).map_err(map_service_error)?;
     println!("updated {name}");
     Ok(0)
 }
@@ -688,9 +644,7 @@ fn cmd_approval(name: &str, policy: Approval) -> Result<i32, CliError> {
 fn cmd_rm(name: &str) -> Result<i32, CliError> {
     let app = open_app()?;
     require_owner(&app.vault)?;
-    if !app.vault.remove(name).map_err(map_vault_error)? {
-        return Err(CliError::new(2, format!("no such secret: {name}")));
-    }
+    service::remove_secret(&app, name).map_err(map_service_error)?;
     println!("removed {name}");
     Ok(0)
 }

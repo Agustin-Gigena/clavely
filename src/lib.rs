@@ -8,5 +8,6 @@ pub mod mcp;
 pub mod providers;
 pub mod redact;
 pub mod run;
+pub mod service;
 pub mod skill;
 pub mod vault;
