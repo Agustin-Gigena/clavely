@@ -5,11 +5,12 @@ pub mod routes;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
+use axum::http::HeaderMap;
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
 use crate::app::App;
-use auth::SessionStore;
+use auth::{Session, SessionStore};
 pub use routes::router;
 
 pub struct UiState {
@@ -27,6 +28,11 @@ impl UiState {
             origin: format!("http://127.0.0.1:{port}"),
             host: format!("127.0.0.1:{port}"),
         })
+    }
+
+    pub async fn session(&self, headers: &HeaderMap) -> Option<Session> {
+        let id = auth::session_id(headers)?;
+        self.sessions.lock().await.session(&id).cloned()
     }
 }
 
