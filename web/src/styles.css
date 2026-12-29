@@ -53,6 +53,24 @@
   --color-pink-border: rgba(240, 171, 252, 0.28);
   --color-pink-tint: rgba(240, 171, 252, 0.04);
   --color-backdrop: rgba(2, 6, 13, 0.8);
+  --glow-cyan-soft:
+    0 0 22px color-mix(in srgb, var(--color-primary) 38%, transparent),
+    0 0 58px color-mix(in srgb, var(--color-primary) 18%, transparent);
+  --glow-cyan-strong:
+    0 0 14px color-mix(in srgb, var(--color-primary) 58%, transparent),
+    0 0 42px color-mix(in srgb, var(--color-primary) 30%, transparent);
+  --glow-pink-soft:
+    0 0 26px color-mix(in srgb, var(--color-pink) 28%, transparent),
+    0 0 62px color-mix(in srgb, var(--color-pink) 12%, transparent);
+  --glow-panel:
+    0 0 0 1px color-mix(in srgb, var(--color-sky) 9%, transparent),
+    0 0 36px color-mix(in srgb, var(--color-primary) 10%, transparent);
+  --glow-nav-active:
+    inset 0 0 0 1px color-mix(in srgb, var(--color-primary) 28%, transparent),
+    0 0 28px color-mix(in srgb, var(--color-primary) 22%, transparent);
+  --glow-danger:
+    0 0 18px color-mix(in srgb, var(--color-danger) 18%, transparent);
+  --brand-neon: linear-gradient(115deg, var(--color-brand-cyan), var(--color-brand-indigo), var(--color-brand-magenta));
   --font-sans: "Fira Sans", "DejaVu Sans", system-ui, sans-serif;
   --font-mono: "Fira Code", "DejaVu Sans Mono", ui-monospace, monospace;
   --radius-control: 8px;
@@ -73,7 +91,15 @@ html {
 body {
   margin: 0;
   min-height: 100vh;
-  background: var(--color-bg);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--color-primary) 10%, transparent) 0%,
+      transparent 36%,
+      transparent 68%,
+      color-mix(in srgb, var(--color-pink) 7%, transparent) 100%
+    ),
+    var(--color-bg);
   color: var(--color-text);
   font-family: var(--font-sans);
   font-size: 13px;
@@ -125,6 +151,11 @@ textarea {
   outline-offset: 2px;
 }
 
+::selection {
+  background: color-mix(in srgb, var(--color-primary) 35%, transparent);
+  color: var(--color-text-strong);
+}
+
 /* Shell */
 .app-shell {
   position: relative;
@@ -143,8 +174,9 @@ textarea {
   flex-direction: column;
   height: 100vh;
   padding: 26px 14px 18px;
-  border-right: 1px solid var(--color-hairline-soft);
+  border-right: 1px solid var(--color-accent-border);
   background: var(--color-surface-sunken);
+  box-shadow: 1px 0 44px color-mix(in srgb, var(--color-primary) 12%, transparent);
 }
 
 .sidebar-brand-link {
@@ -172,6 +204,7 @@ textarea {
   flex: 0 0 38px;
   width: 38px;
   height: 38px;
+  filter: drop-shadow(0 0 12px color-mix(in srgb, var(--color-primary) 70%, transparent));
 }
 
 .logo-text {
@@ -184,6 +217,7 @@ textarea {
   line-height: 1;
   letter-spacing: -0.03em;
   color: var(--color-text-logo);
+  text-shadow: 0 0 24px color-mix(in srgb, var(--color-primary) 45%, transparent);
 }
 
 .logo-sub {
@@ -238,16 +272,19 @@ textarea {
 }
 
 .nav-item:hover {
+  border-color: var(--color-accent-border);
   background: var(--color-panel-elevated);
   color: var(--color-text);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--color-primary) 10%, transparent);
   text-decoration: none;
 }
 
 .nav-item[aria-current="page"],
 .nav-item.active {
-  border-color: var(--color-accent-border);
+  border-color: var(--color-accent-border-strong);
   background: var(--color-surface-active);
   color: var(--color-text-accent);
+  box-shadow: var(--glow-nav-active);
 }
 
 .nav-item[aria-current="page"] svg,
@@ -327,6 +364,7 @@ textarea {
   color: var(--color-primary);
   font-size: 12px;
   font-weight: 500;
+  text-shadow: 0 0 14px color-mix(in srgb, var(--color-primary) 45%, transparent);
 }
 
 .page-header h1 {
@@ -336,6 +374,7 @@ textarea {
   font-weight: 600;
   line-height: 1.1;
   letter-spacing: -0.8px;
+  text-shadow: 0 0 36px color-mix(in srgb, var(--color-primary) 30%, transparent);
 }
 
 .page-subtitle {
@@ -363,6 +402,7 @@ textarea {
   border-radius: 50%;
   background: var(--color-surface-accent);
   color: var(--color-text-accent);
+  box-shadow: var(--glow-cyan-soft);
   font-size: 11px;
   font-weight: 600;
 }
@@ -398,8 +438,9 @@ textarea {
 }
 
 .btn:hover {
-  border-color: var(--color-secondary);
+  border-color: var(--color-primary);
   background: var(--color-surface-raised-hover);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--color-primary) 14%, transparent);
   text-decoration: none;
 }
 
@@ -412,11 +453,13 @@ textarea {
   border-color: transparent;
   background: var(--color-primary);
   color: var(--color-text-on-primary);
+  box-shadow: var(--glow-cyan-soft);
 }
 
 .btn-primary:hover {
   border-color: transparent;
   background: var(--color-primary-hover);
+  box-shadow: var(--glow-cyan-strong);
 }
 
 .btn-ghost {
@@ -439,6 +482,7 @@ textarea {
 .btn-danger:hover {
   border-color: var(--color-danger);
   background: var(--color-danger-tint-hover);
+  box-shadow: var(--glow-danger);
 }
 
 /* Panels and sections */
@@ -449,6 +493,7 @@ textarea {
   border: 1px solid var(--color-hairline-soft);
   border-radius: var(--radius-panel);
   background: var(--color-panel);
+  box-shadow: var(--glow-panel);
 }
 
 .panel {
@@ -474,6 +519,11 @@ textarea {
   gap: 12px;
   padding: 14px 16px 11px;
   border-bottom: 1px solid var(--color-hairline-soft);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--color-primary) 7%, transparent),
+    transparent 58%
+  );
 }
 
 .section-title {
@@ -481,6 +531,7 @@ textarea {
   color: var(--color-text-heading);
   font-size: 14px;
   font-weight: 600;
+  text-shadow: 0 0 16px color-mix(in srgb, var(--color-primary) 28%, transparent);
 }
 
 .section-sub {
@@ -672,6 +723,7 @@ textarea {
   border: 1px solid var(--color-hairline-soft);
   border-radius: 999px;
   background: var(--color-panel-elevated);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--color-primary) 12%, transparent);
   color: var(--color-muted);
   font-size: 11.5px;
   font-weight: 500;
@@ -846,6 +898,11 @@ textarea {
   outline-offset: 2px;
 }
 
+.search:focus-within {
+  border-color: var(--color-accent-border-strong);
+  box-shadow: var(--glow-cyan-soft);
+}
+
 .search input::placeholder {
   color: var(--color-secondary);
 }
@@ -1001,6 +1058,7 @@ textarea {
   border: 1px solid var(--color-accent-border);
   border-radius: var(--radius-panel);
   background: var(--color-panel-elevated);
+  box-shadow: var(--glow-cyan-soft);
 }
 
 .detail-panel .panel-header {
@@ -1305,9 +1363,10 @@ textarea {
   max-height: calc(100vh - 32px);
   overflow: auto;
   padding: 20px;
-  border: 1px solid var(--color-hairline-soft);
+  border: 1px solid var(--color-accent-border);
   border-radius: var(--radius-panel);
   background: var(--color-panel);
+  box-shadow: var(--glow-cyan-soft), var(--glow-pink-soft);
 }
 
 .dialog.dialog-wide {
@@ -1514,6 +1573,14 @@ textarea {
 
   .nav-item {
     min-height: 44px;
+  }
+
+  .link,
+  .table-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    min-width: 44px;
   }
 
   .filter-btn {
