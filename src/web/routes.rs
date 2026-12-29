@@ -4,7 +4,7 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Query, Request, State};
 use axum::http::header::{
-    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HOST, REFERRER_POLICY, SET_COOKIE,
+    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, REFERRER_POLICY, SET_COOKIE,
     X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
@@ -69,27 +69,34 @@ async fn guard_and_headers(
     request: Request,
     next: Next,
 ) -> Response {
-    // Hyper rejects missing Host on HTTP/1.1; allow absent Host for direct router tests.
-    if request.headers().contains_key(HOST) && !auth::check_host(request.headers(), &state.host) {
+    let api_path = is_api_path(request.uri().path());
+    if !auth::check_host(request.headers(), &state.host) {
         let mut response = ApiError::new(
             StatusCode::FORBIDDEN,
             "forbidden_host",
             "invalid host header",
         )
         .into_response();
-        apply_security_headers(&mut response);
+        apply_headers(&mut response, api_path);
         return response;
     }
     let mut response = next.run(request).await;
-    apply_security_headers(&mut response);
+    apply_headers(&mut response, api_path);
     response
 }
 
-fn apply_security_headers(response: &mut Response) {
+fn is_api_path(path: &str) -> bool {
+    path == "/api" || path.starts_with("/api/")
+}
+
+fn apply_headers(response: &mut Response, no_store: bool) {
     let headers = response.headers_mut();
     headers.insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    if no_store {
+        headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
 }
 
 async fn session_handler(State(state): State<Arc<UiState>>, headers: HeaderMap) -> Response {

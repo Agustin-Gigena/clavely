@@ -19,12 +19,38 @@ async fn api_session_without_cookie_is_unauthorized() {
         router(state),
         Request::builder()
             .uri("/api/session")
+            .header("host", "127.0.0.1:8787")
             .body(Body::empty())
             .unwrap(),
     )
     .await
     .unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn missing_host_is_rejected_with_forbidden() {
+    let state = UiState::new(test_app(), 8787);
+    let response = tower::ServiceExt::oneshot(
+        router(state),
+        Request::builder()
+            .uri("/api/session")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(response.headers().get("cache-control").unwrap(), "no-store");
+    assert!(response.headers().get("content-security-policy").is_some());
+    assert_eq!(
+        response.headers().get("x-content-type-options").unwrap(),
+        "nosniff"
+    );
+    assert_eq!(
+        response.headers().get("referrer-policy").unwrap(),
+        "no-referrer"
+    );
 }
 
 #[tokio::test]
@@ -35,6 +61,7 @@ async fn bootstrap_exchange_sets_cookie_and_session_returns_metadata() {
         router(state.clone()),
         Request::builder()
             .uri(format!("/?bootstrap={token}"))
+            .header("host", "127.0.0.1:8787")
             .body(Body::empty())
             .unwrap(),
     )
@@ -64,6 +91,7 @@ async fn bootstrap_exchange_sets_cookie_and_session_returns_metadata() {
         router(state),
         Request::builder()
             .uri("/api/session")
+            .header("host", "127.0.0.1:8787")
             .header("cookie", format!("clavely_session={session_id}"))
             .body(Body::empty())
             .unwrap(),
@@ -90,6 +118,7 @@ async fn invalid_bootstrap_redirects_without_cookie() {
         router(state),
         Request::builder()
             .uri("/?bootstrap=not-a-valid-token")
+            .header("host", "127.0.0.1:8787")
             .body(Body::empty())
             .unwrap(),
     )
@@ -113,6 +142,7 @@ async fn foreign_host_is_rejected_with_security_headers() {
     .await
     .unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(response.headers().get("cache-control").unwrap(), "no-store");
     assert!(response
         .headers()
         .get("content-security-policy")
@@ -128,6 +158,53 @@ async fn foreign_host_is_rejected_with_security_headers() {
         response.headers().get("referrer-policy").unwrap(),
         "no-referrer"
     );
+}
+
+#[tokio::test]
+async fn api_errors_get_no_store_and_security_headers() {
+    let state = UiState::new(test_app(), 8787);
+    let response = tower::ServiceExt::oneshot(
+        router(state.clone()),
+        Request::builder()
+            .method("POST")
+            .uri("/api/session")
+            .header("host", "127.0.0.1:8787")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(response.headers().get("cache-control").unwrap(), "no-store");
+    assert!(response
+        .headers()
+        .get("content-security-policy")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .contains("default-src 'self'"));
+    assert_eq!(
+        response.headers().get("x-content-type-options").unwrap(),
+        "nosniff"
+    );
+    assert_eq!(
+        response.headers().get("referrer-policy").unwrap(),
+        "no-referrer"
+    );
+
+    let response = tower::ServiceExt::oneshot(
+        router(state),
+        Request::builder()
+            .uri("/api/unknown")
+            .header("host", "127.0.0.1:8787")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(response.headers().get("cache-control").unwrap(), "no-store");
+    assert!(response.headers().get("content-security-policy").is_some());
 }
 
 #[tokio::test]
