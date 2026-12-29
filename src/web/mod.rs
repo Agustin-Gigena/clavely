@@ -10,12 +10,13 @@ use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
 use crate::app::App;
-use auth::{Session, SessionStore};
+use auth::{LoginLimiter, Session, SessionStore};
 pub use routes::router;
 
 pub struct UiState {
     pub app: Mutex<App>,
     pub sessions: Mutex<SessionStore>,
+    pub login: LoginLimiter,
     pub origin: String,
     pub host: String,
 }
@@ -25,6 +26,7 @@ impl UiState {
         Arc::new(Self {
             app: Mutex::new(app),
             sessions: Mutex::new(SessionStore::new()),
+            login: LoginLimiter::new(),
             origin: format!("http://127.0.0.1:{port}"),
             host: format!("127.0.0.1:{port}"),
         })

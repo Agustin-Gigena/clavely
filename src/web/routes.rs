@@ -16,12 +16,13 @@ use zeroize::Zeroizing;
 use super::auth::{self, cookie_header};
 use super::embed::Assets;
 use super::UiState;
-use crate::access::{verify_owner_password, AccessError};
+use crate::access::AccessError;
 use crate::service::{self, SecretSourceInput, ServiceError, SetSecretInput};
 use crate::vault::{Approval, Settings, VaultError};
 
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 const MAX_BODY_BYTES: usize = 1024 * 1024;
+const MAX_OWNER_PASSWORD_BYTES: usize = 256;
 
 pub struct ApiError {
     pub status: StatusCode,
@@ -573,16 +574,33 @@ async fn login_handler(
         ));
     }
     let LoginBody { owner_password } = json_body(request).await?;
+    if owner_password.len() > MAX_OWNER_PASSWORD_BYTES {
+        return Err(ApiError::validation("owner password is too long"));
+    }
     let owner_password = Zeroizing::new(owner_password);
-    let (settings, valid) = {
+    let (settings, hash) = {
         let app = state.app.lock().await;
         let settings = app.vault.settings()?;
         let hash = app.vault.owner_password_hash()?;
-        let valid = hash
-            .map(|hash| verify_owner_password(&hash, &owner_password))
-            .unwrap_or(false);
-        (settings, valid)
+        (settings, hash)
     };
+    let Some(hash) = hash else {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "invalid_password",
+            "owner authentication failed",
+        ));
+    };
+    let valid = state
+        .login
+        .verify_owner_password(&hash, &owner_password)
+        .map_err(|retry| {
+            ApiError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "rate_limited",
+                format!("too many failed attempts; try again in {retry} seconds"),
+            )
+        })?;
     if !valid {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,

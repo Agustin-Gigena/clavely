@@ -146,7 +146,7 @@ clavely ui --port 9090 --no-open
 - `--port PORT` changes the loopback port (default `8787`).
 - `--no-open` skips the browser launch; open the printed loopback URL yourself when no launcher is available or the browser is on another machine.
 - `clavely ui` authenticates the owner password on `/dev/tty` before the server binds; `CLAVELY_API_KEY` is ignored and never grants UI access. The browser page then asks for the owner password again to create an `HttpOnly; SameSite=Strict` session cookie; no bootstrap token is put in URLs, argv, or logs.
-- The server binds only `127.0.0.1`, requires a matching `Origin` and CSRF token on mutations, and rejects requests with an unexpected `Host` header.
+- The server binds only `127.0.0.1`, requires a matching `Origin` and CSRF token on mutations, and rejects requests with an unexpected `Host` header. Failed owner logins are throttled after five attempts (30 seconds, doubling to 5 minutes), and oversized password payloads are rejected.
 - Values are write-only: the UI and API can create or replace a local secret value or Bitwarden reference, but no endpoint returns a local secret value; reads return metadata only. Created or rotated API key tokens are displayed once and are not stored by the browser.
 
 The built frontend is embedded in release binaries from `web/dist`. To run from source, build it with `npm --prefix web ci && npm --prefix web run build` before `cargo build` or `cargo run`.

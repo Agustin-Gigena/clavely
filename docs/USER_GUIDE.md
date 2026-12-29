@@ -394,6 +394,7 @@ Authentication and session model:
 - Authentication requires the owner password on `/dev/tty` before the server binds. `CLAVELY_API_KEY` is ignored; an API key never grants access to the UI. The browser page then presents an owner-password unlock form and receives an `HttpOnly; SameSite=Strict` session cookie plus a CSRF token.
 - The server listens only on `127.0.0.1` and never puts a session token in a browser URL, process argument, or log. The browser posts the owner password to `POST /api/session` over loopback; a successful login sets the session cookie.
 - Every mutating API request must carry the session cookie, a matching `Origin` header, and the session's CSRF token. Requests with any other `Host` header are rejected. Responses include a strict Content-Security-Policy, and API responses use `Cache-Control: no-store`.
+- Failed owner logins are rate-limited: after five failures the next attempt waits 30 seconds, doubling on further failures up to 5 minutes. Owner passwords longer than 256 bytes are rejected before hashing.
 - Sessions live in memory for the lifetime of the `clavely ui` process; stop it with Ctrl-C and restart to invalidate all sessions.
 
 Secret values are write-only in the web UI:

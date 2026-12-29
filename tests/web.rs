@@ -249,6 +249,62 @@ async fn owner_login_requires_loopback_origin() {
 }
 
 #[tokio::test]
+async fn repeated_failed_logins_are_rate_limited() {
+    let state = UiState::new(owner_app("owner-test-password-123"), 8787);
+    for _ in 0..5 {
+        let response = tower::ServiceExt::oneshot(
+            router(state.clone()),
+            Request::builder()
+                .method("POST")
+                .uri("/api/session")
+                .header("host", "127.0.0.1:8787")
+                .header("origin", "http://127.0.0.1:8787")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"owner_password":"wrong-password-123"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+    let response = tower::ServiceExt::oneshot(
+        router(state),
+        Request::builder()
+            .method("POST")
+            .uri("/api/session")
+            .header("host", "127.0.0.1:8787")
+            .header("origin", "http://127.0.0.1:8787")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"owner_password":"wrong-password-123"}"#))
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(response.headers().get("set-cookie").is_none());
+}
+
+#[tokio::test]
+async fn oversized_owner_password_is_rejected() {
+    let state = UiState::new(test_app(), 8787);
+    let body = serde_json::json!({ "owner_password": "x".repeat(257) }).to_string();
+    let response = tower::ServiceExt::oneshot(
+        router(state),
+        Request::builder()
+            .method("POST")
+            .uri("/api/session")
+            .header("host", "127.0.0.1:8787")
+            .header("origin", "http://127.0.0.1:8787")
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn foreign_host_is_rejected_with_security_headers() {
     let state = UiState::new(test_app(), 8787);
     let response = tower::ServiceExt::oneshot(

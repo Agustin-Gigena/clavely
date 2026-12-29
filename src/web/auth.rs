@@ -1,7 +1,11 @@
 use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use axum::http::HeaderMap;
 use rand::RngCore;
+
+use crate::access::verify_owner_password;
 
 pub const COOKIE_NAME: &str = "clavely_session";
 pub const CSRF_HEADER: &str = "x-clavely-csrf";
@@ -13,6 +17,56 @@ pub struct Session {
 
 pub struct SessionStore {
     sessions: HashMap<String, Session>,
+}
+
+#[derive(Default)]
+struct LoginState {
+    failures: u32,
+    locked_until: Option<Instant>,
+}
+
+pub struct LoginLimiter {
+    state: Mutex<LoginState>,
+}
+
+impl LoginLimiter {
+    pub fn new() -> Self {
+        Self {
+            state: Mutex::new(LoginState::default()),
+        }
+    }
+
+    pub fn verify_owner_password(&self, hash: &str, password: &str) -> Result<bool, u64> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now = Instant::now();
+        if let Some(until) = state.locked_until {
+            if now < until {
+                return Err((until - now).as_secs().max(1));
+            }
+        }
+        let valid = verify_owner_password(hash, password);
+        if valid {
+            state.failures = 0;
+            state.locked_until = None;
+        } else {
+            state.failures = state.failures.saturating_add(1);
+            if state.failures >= 5 {
+                let extra = state.failures - 5;
+                let seconds = 30u64.saturating_mul(1u64 << extra.min(4)).min(300);
+                state.locked_until = Some(now + Duration::from_secs(seconds));
+            }
+        }
+        Ok(valid)
+    }
+}
+
+impl Default for LoginLimiter {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl SessionStore {
@@ -98,6 +152,20 @@ mod tests {
         assert!(store.session(&session_id).is_some());
         store.remove(&session_id);
         assert!(store.session(&session_id).is_none());
+    }
+
+    #[test]
+    fn login_limiter_locks_after_five_failures() {
+        let limiter = LoginLimiter::new();
+        for _ in 0..5 {
+            assert_eq!(
+                limiter.verify_owner_password("not-a-hash", "wrong"),
+                Ok(false)
+            );
+        }
+        assert!(limiter
+            .verify_owner_password("not-a-hash", "wrong")
+            .is_err());
     }
 
     #[test]
