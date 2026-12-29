@@ -361,3 +361,46 @@ fn api_key_validation_errors_are_explicit() {
         Err(VaultError::InvalidFolder)
     ));
 }
+
+#[test]
+fn metadata_round_trip_and_update_without_exposing_values() {
+    use clavely::vault::{Approval, NewSecret, SecretValue, Vault};
+
+    let vault = Vault::open_in_memory().unwrap();
+    vault
+        .upsert(&NewSecret {
+            name: "API_KEY".into(),
+            description: "old".into(),
+            approval: Approval::Ask,
+            value: SecretValue::Bitwarden("bw:item".into()),
+        })
+        .unwrap();
+    vault.set_folder("API_KEY", "work").unwrap();
+
+    let meta = vault.metadata("API_KEY").unwrap().unwrap();
+    assert_eq!(meta.name, "API_KEY");
+    assert_eq!(meta.description, "old");
+    assert_eq!(meta.folder, "work");
+    assert_eq!(meta.approval, "ask");
+    assert_eq!(meta.source, "bitwarden");
+    assert_eq!(meta.bw_ref.as_deref(), Some("bw:item"));
+
+    assert!(vault
+        .update_secret_metadata("API_KEY", Some("new"), Some("/"), Some(Approval::Auto))
+        .unwrap());
+    let meta = vault.metadata("API_KEY").unwrap().unwrap();
+    assert_eq!(meta.description, "new");
+    assert_eq!(meta.folder, "");
+    assert_eq!(meta.approval, "auto");
+
+    let listed = vault.list_metadata(Some("work")).unwrap();
+    assert!(listed.is_empty());
+    assert!(vault
+        .list_metadata(None)
+        .unwrap()
+        .iter()
+        .any(|m| m.name == "API_KEY"));
+    assert!(!vault
+        .update_secret_metadata("MISSING", Some("x"), None, None)
+        .unwrap());
+}

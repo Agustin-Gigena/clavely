@@ -85,6 +85,16 @@ pub struct SecretRecord {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SecretMetadata {
+    pub name: String,
+    pub description: String,
+    pub folder: String,
+    pub approval: String,
+    pub source: String,
+    pub bw_ref: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FolderSummary {
     pub folder: String,
     pub secrets: Vec<String>,
@@ -797,6 +807,107 @@ impl Vault {
             )
             .optional()?;
         Ok(record)
+    }
+
+    pub fn list_metadata(&self, folder: Option<&str>) -> Result<Vec<SecretMetadata>, VaultError> {
+        let filter = match folder {
+            Some(path) => {
+                Some(access::normalize_folder(path).map_err(|_| VaultError::InvalidFolder)?)
+            }
+            None => None,
+        };
+        let mut stmt = self.conn.prepare(
+            "SELECT s.name, s.description, s.folder, p.approval, s.source, s.bw_ref
+             FROM secrets s JOIN policies p ON p.name = s.name
+             ORDER BY s.name ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(SecretMetadata {
+                name: row.get(0)?,
+                description: row.get(1)?,
+                folder: row.get(2)?,
+                approval: row.get(3)?,
+                source: row.get(4)?,
+                bw_ref: row.get(5)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let meta = row?;
+            if let Some(path) = &filter {
+                if !access::folder_matches(path, &meta.folder) {
+                    continue;
+                }
+            }
+            out.push(meta);
+        }
+        Ok(out)
+    }
+
+    pub fn metadata(&self, name: &str) -> Result<Option<SecretMetadata>, VaultError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT s.name, s.description, s.folder, p.approval, s.source, s.bw_ref
+                 FROM secrets s JOIN policies p ON p.name = s.name
+                 WHERE s.name = ?1",
+                params![name],
+                |row| {
+                    Ok(SecretMetadata {
+                        name: row.get(0)?,
+                        description: row.get(1)?,
+                        folder: row.get(2)?,
+                        approval: row.get(3)?,
+                        source: row.get(4)?,
+                        bw_ref: row.get(5)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    pub fn update_secret_metadata(
+        &self,
+        name: &str,
+        description: Option<&str>,
+        folder: Option<&str>,
+        approval: Option<Approval>,
+    ) -> Result<bool, VaultError> {
+        let normalized = match folder {
+            Some(path) => {
+                Some(access::normalize_folder(path).map_err(|_| VaultError::InvalidFolder)?)
+            }
+            None => None,
+        };
+        self.with_write_tx(|conn| {
+            let exists: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM secrets WHERE name = ?1)",
+                params![name],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                return Ok(false);
+            }
+            if let Some(description) = description {
+                conn.execute(
+                    "UPDATE secrets SET description = ?2 WHERE name = ?1",
+                    params![name, description],
+                )?;
+            }
+            if let Some(folder) = normalized.as_deref() {
+                conn.execute(
+                    "UPDATE secrets SET folder = ?2 WHERE name = ?1",
+                    params![name, folder],
+                )?;
+            }
+            if let Some(approval) = approval {
+                conn.execute(
+                    "UPDATE policies SET approval = ?2 WHERE name = ?1",
+                    params![name, approval.as_str()],
+                )?;
+            }
+            Ok(true)
+        })
     }
 
     pub fn set_approval(&self, name: &str, approval: Approval) -> Result<bool, VaultError> {
