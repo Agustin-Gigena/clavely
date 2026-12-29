@@ -10,6 +10,7 @@ clavely is a local secret broker for coding agents. This page covers the two sup
 - An OS keyring: Secret Service on Linux, Keychain on macOS, or Credential Manager on Windows.
 - Bitwarden CLI (`bw`) only if you plan to use Bitwarden-backed secrets.
 - A terminal for owner commands; privileged prompts are read from `/dev/tty`.
+- A web browser for `clavely ui` (optional; not needed for the CLI).
 
 ### Install the CLI
 
@@ -57,6 +58,20 @@ npx --yes clavely skill > ~/.agents/skills/clavely/SKILL.md
 # Start the MCP server (requires CLAVELY_API_KEY or owner auth)
 clavely mcp
 ```
+
+### Web UI
+
+Start the embedded owner console from a terminal:
+
+```sh
+clavely ui
+clavely ui --port 9090 --no-open
+```
+
+- `clavely ui` authenticates the owner password on `/dev/tty` before binding `127.0.0.1` (default port `8787`). `CLAVELY_API_KEY` is ignored and never grants UI access.
+- `--port PORT` chooses another loopback port. `--no-open` prints the single-use (60-second) bootstrap URL instead of launching a browser.
+- The browser exchanges the bootstrap URL for an `HttpOnly; SameSite=Strict` session cookie; mutations require the CSRF token and a matching `Origin`. The server checks `Host`, binds only `127.0.0.1`, and serves the UI assets embedded in the binary.
+- Secret values are write-only: the UI can create or replace a value (local or Bitwarden reference), but reads return metadata only and no endpoint returns a local secret value. API key tokens from create/rotate are shown once.
 
 See the [User Guide](docs/USER_GUIDE.md), [agent-install.md](agent-install.md), and the [MCP section](README.md#mcp) in the README for the full workflow.
 
@@ -133,3 +148,12 @@ Adjust the target to the `HOME` of your `remoteUser` (for example `/home/node/.c
 Mounting this path persists and shares `vault.db` (whether bound in place or copied with `importLocalConfig`), but **the vault directory does not contain the master key**. clavely stores the master key in the OS keyring (`clavely` / `master-key`) and uses it to wrap each secret's data key for the owner. Owner commands (`set`, `move`, `key ...`, owner-mode `run`/`mcp`) in the container still need a usable OS keyring/Secret Service or the same master key exposed there. In contrast, agents can run `list`, `run`, and `mcp` with a schema-v3 scoped `CLAVELY_API_KEY`; each key receives only wrapped data keys for its granted local secrets, so the container can decrypt those secrets without the master key. Do not mount a raw master key into the container. Keep backups of the vault file and the keyring entry together, and never commit or share the master key, a `clv_...` token, or `vault.db` as repository files.
 
 If you mount an existing host vault, do not run `clavely init` inside the container; use the existing vault. Open it once on the host with the master key so schema-v3 per-secret wraps exist, then rotate any pre-v3 API key with `clavely key rotate NAME` before using its token in the container. For Bitwarden-backed secrets, `BW_SESSION` must also be available in the container environment.
+
+## Building from source
+
+Installed release binaries and npm packages already contain the embedded web UI; Node.js is not needed to use `clavely` or `clavely ui`. Building from a checkout requires Node.js 24 to build the frontend before the Rust build, because `web/dist` is embedded at compile time:
+
+```sh
+npm --prefix web ci && npm --prefix web run build
+cargo build --release
+```

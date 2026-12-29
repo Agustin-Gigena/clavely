@@ -2,6 +2,28 @@
 
 All notable changes to clavely are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/). While on 0.x, MINOR increments cover features and breaking changes.
 
+## [0.6.0] - 2026-12-29
+
+### Added
+
+- `clavely ui` serves an embedded Preact owner console from the CLI binary for managing secrets, folders, scoped API keys, history, and session settings. `--port` changes the loopback port (default `8787`); `--no-open` prints the bootstrap URL instead of launching a browser.
+- Owner authentication for the UI happens on `/dev/tty` before the server binds; `CLAVELY_API_KEY` is ignored and never grants UI access.
+- Values are write-only in the web console: create and replace accept a local value or Bitwarden reference, while reads return metadata only and no endpoint returns a local secret value. API key tokens from create or rotate are displayed once and not stored by the frontend.
+
+### Security
+
+- The web server binds only to `127.0.0.1` and enforces loopback `Host` checks, a single-use 60-second bootstrap token, an `HttpOnly; SameSite=Strict` session cookie, CSRF tokens and matching `Origin` on mutations, a strict Content-Security-Policy, and `no-store` API responses.
+- Secret values are passed only into the shared owner mutation path from the create/replace handler; metadata responses and list endpoints never include values or API key tokens/hashes.
+
+### Changed
+
+- CI builds and tests the frontend on Node 24 before running Rust format, clippy, and tests.
+- The release workflow builds `web/dist` in a dedicated `web` job and propagates it as the `web-dist` artifact to every matrix build so release binaries (and the npm package) contain the embedded UI.
+
+### Notes
+
+- Vault schema is unchanged (still schema v4); vaults from 0.5.0 require no migration.
+
 ## [0.5.0] - 2026-12-28
 
 ### Security

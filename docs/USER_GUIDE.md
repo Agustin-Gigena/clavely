@@ -16,6 +16,7 @@ This guide covers installation, daily use, approval rules, Bitwarden, agent inte
 - [Bitwarden](#bitwarden)
 - [Using clavely with agents](#using-clavely-with-agents)
 - [MCP server](#mcp-server)
+- [Web UI](#web-ui)
 - [Security, limits, and backups](#security-limits-and-backups)
 - [Command reference](#command-reference)
 - [Troubleshooting](#troubleshooting)
@@ -376,6 +377,33 @@ Example MCP client configuration with a user-supplied scoped key:
 
 The `command` is run through `sh -c` on Unix and `cmd /C` on Windows. Standard input for the command is closed, and output is captured and returned after the command finishes (there is no streaming in the MCP tool). Because the tool returns only after the child exits, approval prompts still go to the user's terminal; if no terminal is available and a secret needs approval, the call fails instead of bypassing approval.
 
+## Web UI
+
+`clavely ui` starts the embedded owner console: a Preact web UI bundled into the CLI for managing secrets, folders, scoped API keys, usage history, and session settings. No Node.js runtime is needed to run it.
+
+```sh
+clavely ui
+clavely ui --port 9090 --no-open
+```
+
+- `--port PORT` changes the loopback port (default `8787`).
+- `--no-open` prints the bootstrap URL instead of launching the browser. Use it when no browser launcher is installed, or open the URL in a browser on another machine through an SSH tunnel or port forward.
+
+Authentication and session model:
+
+- Authentication requires the owner password on `/dev/tty` before the server binds. `CLAVELY_API_KEY` is ignored; an API key never grants access to the UI, and there is no web password prompt.
+- The server listens only on `127.0.0.1`. It prints a single-use bootstrap URL containing a token valid for 60 seconds. Opening the URL exchanges the token for an `HttpOnly; SameSite=Strict` session cookie and redirects to `/`.
+- Every mutating API request must carry the session cookie, a matching `Origin` header, and the session's CSRF token. Requests with any other `Host` header are rejected. Responses include a strict Content-Security-Policy, and API responses use `Cache-Control: no-store`.
+- Sessions live in memory for the lifetime of the `clavely ui` process; stop it with Ctrl-C and restart to invalidate all sessions.
+
+Secret values are write-only in the web UI:
+
+- Creating a secret accepts a local value or a Bitwarden reference; replacing a value accepts the new value or reference. Both go through the same validated owner operations as the CLI.
+- Reads return secret metadata only (`name`, `description`, `folder`, `approval`, `source`, and `bw_ref`); the API has no endpoint that returns a local secret value.
+- Creating or rotating an API key shows the `clv_...` token once in a modal; list responses never include tokens or hashes, and the UI does not store tokens in browser storage.
+
+The frontend source lives in `web/`. The built assets in `web/dist` are embedded into the Rust binary at compile time; build them with `npm --prefix web ci && npm --prefix web run build` before building or running the CLI from source.
+
 ## Security, limits, and backups
 
 What clavely protects against:
@@ -384,6 +412,7 @@ What clavely protects against:
 - Use of an `ask` secret without the user's consent, including requests coming from an agent or MCP client.
 - Confidentiality of the vault file if it is copied: local values are encrypted with XChaCha20-Poly1305 under per-secret data keys; the master key in the OS keyring and API capability keys wrap those data keys for their respective holders.
 - Capability scoping for agents: a scoped `CLAVELY_API_KEY` can decrypt only local secrets whose data-key wrap is stored for that key, even if the agent can read `vault.db`.
+- The web console binds only to `127.0.0.1`, requires `/dev/tty` owner authentication before binding (ignoring `CLAVELY_API_KEY`), exchanges a single-use 60-second bootstrap token for an `HttpOnly; SameSite=Strict` session cookie, requires CSRF and matching `Origin` on mutations, and keeps secret values write-only.
 
 What clavely does not prevent:
 
@@ -429,6 +458,7 @@ Back up the vault file and the master keyring entry together. Without the keyrin
 | `clavely skill` | Print the agent skill (`SKILL.md`) to stdout. |
 | `clavely update` | Check npm for the latest release and run `npm install -g --ignore-scripts clavely@latest` only if a different version is available; child npm commands do not receive `BW_SESSION` or `CLAVELY_API_KEY`. |
 | `clavely mcp` | Run the MCP server over stdio. Requires `CLAVELY_API_KEY` or owner auth. |
+| `clavely ui [--port PORT] [--no-open]` | Serve the embedded owner web console on `127.0.0.1` (default port `8787`) after `/dev/tty` owner authentication; `CLAVELY_API_KEY` is ignored. |
 
 Exit codes:
 
@@ -458,6 +488,9 @@ Exit codes:
 | `Bitwarden CLI 'bw' not found in PATH` | Install the Bitwarden CLI and ensure `bw` is on your `PATH`. |
 | `BW_SESSION is not set; run 'bw unlock' and export BW_SESSION` | Run `export BW_SESSION="$(bw unlock --raw)"` in the shell that invokes clavely (and before `init` if you selected Bitwarden storage). |
 | Bitwarden item or field not found / exit code 4 | Check the item name or ID and the field (`password`, `username`, `notes`, or custom field name), and make sure the field is not empty. |
+| `clavely ui: failed to bind 127.0.0.1:8787` | The port is already in use or unavailable. Start with `clavely ui --port <free-port>`. |
+| `clavely ui: browser launcher unavailable` | No browser launcher (`xdg-open`, `open`, or `start`) is available. Open the printed bootstrap URL manually in a browser. |
+| Web UI asks for the owner password in the terminal | Expected: `clavely ui` authenticates on `/dev/tty` before starting and ignores `CLAVELY_API_KEY`. Run it from a terminal. |
 | `Value for NAME:` never appears in output | Value prompts are hidden and may require a controlling terminal; in automation pipe the value with `printf '%s' '...' \| clavely set NAME`. |
 | Secret value has an extra trailing newline | `echo` adds a newline. Use `printf '%s' 'value'` when piping into `clavely set`. |
 

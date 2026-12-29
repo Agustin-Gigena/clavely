@@ -134,6 +134,23 @@ Without `CLAVELY_API_KEY`, `clavely mcp` requires interactive owner authenticati
 
 There is no tool to read a value. Approval prompts go to `/dev/tty`; if no terminal is available and the secret requires approval, the tool returns an error.
 
+### Web UI
+
+`clavely ui` starts the embedded owner console, a Preact UI for managing secrets, folders, scoped API keys, usage history, and session settings from the browser:
+
+```sh
+clavely ui
+clavely ui --port 9090 --no-open
+```
+
+- `--port PORT` changes the loopback port (default `8787`).
+- `--no-open` prints the bootstrap URL instead of launching the browser; open it manually when the launcher is unavailable or the browser is on another machine.
+- Authentication happens on `/dev/tty` before the server binds; `CLAVELY_API_KEY` is ignored and never grants UI access.
+- The server binds only `127.0.0.1`. It issues a single-use, 60-second bootstrap token, exchanges it for an `HttpOnly; SameSite=Strict` session cookie, requires a matching `Origin` and CSRF token on mutations, and rejects requests with an unexpected `Host` header.
+- Values are write-only: the UI and API can create or replace a local secret value or Bitwarden reference, but no endpoint returns a local secret value; reads return metadata only. Created or rotated API key tokens are displayed once and are not stored by the browser.
+
+The built frontend is embedded in release binaries from `web/dist`. To run from source, build it with `npm --prefix web ci && npm --prefix web run build` before `cargo build` or `cargo run`.
+
 ## Commands
 
 | Command | Description |
@@ -155,6 +172,7 @@ There is no tool to read a value. Approval prompts go to `/dev/tty`; if no termi
 | `clavely key delete NAME` | Delete an API key and its wrapped secret keys. |
 | `clavely key rotate NAME` | Replace the token/keypair for an existing key, rebuild its wraps for current grants, and print the new `clv_...` token once. Use this for v2 keys after upgrade and for rotation. |
 | `clavely mcp` | Run the MCP server over stdio. Requires `CLAVELY_API_KEY` or owner auth. |
+| `clavely ui [--port PORT] [--no-open]` | Serve the embedded owner web console on `127.0.0.1` (default port `8787`) after `/dev/tty` owner authentication; `CLAVELY_API_KEY` is ignored. |
 | `clavely skill` | Print the agent skill (`SKILL.md`). |
 | `clavely update` | Check npm for the latest release and run `npm install -g clavely@latest` only if a different version is available. |
 
@@ -192,6 +210,10 @@ Out of scope (documented, not prevented):
 - A determined agent can also inspect secret metadata (names, descriptions, folders, grants, wrapped keys, and usage history) in `vault.db`; history never contains secret values or API key tokens.
 - Short or pathological values can make redaction noisy; they are still redacted.
 
+### Web UI
+
+`clavely ui` binds only `127.0.0.1` and authenticates the owner on `/dev/tty` before serving a request; `CLAVELY_API_KEY` is ignored for UI access. The browser session starts from a single-use bootstrap URL valid for 60 seconds and is upgraded to an `HttpOnly; SameSite=Strict` session cookie plus a CSRF token required for every mutating request. The server checks that `Host` and `Origin` match the loopback address, sends a strict Content-Security-Policy and `no-referrer`/`nosniff` headers, and marks API responses `no-store`. Secret values are write-only through the API: create and replace accept a local value or Bitwarden reference, while reads return metadata only and never a local value.
+
 ### Cryptography
 
 - Master key: 32 random bytes stored in the OS keyring (`clavely` / `master-key`), used to wrap each secret's data key for the owner. There is no passphrase fallback in v0.2.
@@ -213,11 +235,16 @@ Local value encryption is symmetric XChaCha20-Poly1305; a 256-bit key retains ro
 - Legacy API keys from schema v2 have no capability keypair and cannot decrypt local secrets until rotated with `clavely key rotate NAME`.
 - Bitwarden resolution requires `BW_SESSION`; an expired session returns exit code 4 until the user unlocks the vault again.
 - MCP `run_command` buffers output until the command finishes (no streaming).
+- `clavely ui` requires a terminal for `/dev/tty` owner authentication and binds only `127.0.0.1`; use `--no-open` when no browser launcher is available and open the printed bootstrap URL yourself.
 - The npm package bundles prebuilt binaries for linux-x64, linux-arm64, darwin-x64, darwin-arm64, and win32-x64; other platforms can use a release tarball.
 
 ## Development
 
 ```sh
+npm --prefix web ci
+npm --prefix web test
+npm --prefix web run typecheck
+npm --prefix web run build
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test
@@ -226,7 +253,7 @@ node --check npm/clavely/bin/clavely.js
 node --check scripts/set-npm-version.js
 ```
 
-`test-keyring` swaps the OS keyring for `$CLAVELY_HOME/master.key` and honors `CLAVELY_TEST_NO_TTY`; it is never enabled in release builds.
+The frontend is embedded at compile time from `web/dist`; run `npm --prefix web ci && npm --prefix web run build` before any `cargo build`, `cargo run`, or Rust test from a fresh checkout. The release workflow builds `web/dist` in a separate `web` job and passes it to every matrix build with the `web-dist` artifact. `test-keyring` swaps the OS keyring for `$CLAVELY_HOME/master.key` and honors `CLAVELY_TEST_NO_TTY`; it is never enabled in release builds.
 
 ### Releasing and npm Trusted Publishing
 
@@ -270,7 +297,7 @@ clavely uses [Semantic Versioning 2.0.0](https://semver.org/): `MAJOR.MINOR.PATC
 
 #### Release checklist
 
-1. Bump `version` in `Cargo.toml` and run `cargo check` to refresh `Cargo.lock`; commit both.
+1. Build the frontend (`npm --prefix web ci && npm --prefix web run build`), bump `version` in `Cargo.toml`, run `cargo check` to refresh `Cargo.lock`, and update `npm/clavely/package.json`; commit them with the changelog.
 2. Push `main` (CI runs), then create and push the tag:
 
 ```sh
@@ -282,7 +309,6 @@ git push origin vX.Y.Z
 
 ## Roadmap
 
-- Self-hosted web UI served on localhost.
 - 1Password provider.
 - Passphrase fallback (Argon2id) when no keyring is available.
 - Audit log and per-secret command allowlists.

@@ -14,6 +14,15 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Install frontend dependencies
+        run: npm --prefix web ci
+      - name: Frontend tests
+        run: npm --prefix web test
+      - name: Build frontend
+        run: npm --prefix web run build
       - name: Format
         run: cargo fmt --check
       - name: Clippy
@@ -22,9 +31,6 @@ jobs:
         run: cargo test
       - name: Tests (test-keyring feature)
         run: cargo test --features test-keyring
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 20
       - name: Node syntax checks
         run: |
           node --check npm/clavely/bin/clavely.js

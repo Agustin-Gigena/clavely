@@ -5,9 +5,7 @@ use crate::access::{self, AccessError};
 use crate::app::{sync_key_wraps, sync_secret_wraps, App, AppError};
 use crate::crypto::{owner_wrap_context, Cipher};
 use crate::providers;
-use crate::vault::{
-    ApiKeySummary, Approval, NewSecret, SecretMetadata, SecretValue, VaultError,
-};
+use crate::vault::{ApiKeySummary, Approval, NewSecret, SecretMetadata, SecretValue, VaultError};
 
 #[derive(Debug, Error)]
 pub enum ServiceError {
@@ -209,9 +207,13 @@ pub fn create_key(
     access::validate_key_name(name)
         .map_err(|_| ServiceError::InvalidInput("invalid key name".into()))?;
     let generated = access::generate_api_key();
-    let key_id = app
-        .vault
-        .key_create(name, &generated.hash, &generated.public_key, secrets, folders)?;
+    let key_id = app.vault.key_create(
+        name,
+        &generated.hash,
+        &generated.public_key,
+        secrets,
+        folders,
+    )?;
     sync_key_wraps(&app.vault, &app.cipher, key_id, &generated.public_key)?;
     Ok((key_summary(app, name)?, generated.token))
 }
@@ -265,11 +267,7 @@ pub fn delete_key(app: &App, name: &str) -> Result<(), ServiceError> {
     }
 }
 
-pub fn change_owner_password(
-    app: &App,
-    current: &str,
-    new: &str,
-) -> Result<(), ServiceError> {
+pub fn change_owner_password(app: &App, current: &str, new: &str) -> Result<(), ServiceError> {
     let Some(hash) = app.vault.owner_password_hash()? else {
         return Err(ServiceError::OwnerAuthFailed);
     };
