@@ -204,8 +204,89 @@ describe("SecretsPage", () => {
 
     fireEvent.keyDown(cancel, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(deleteButton);
+    await waitFor(() => expect(document.activeElement).toBe(deleteButton));
     expect(api.deleteSecret).not.toHaveBeenCalled();
+  });
+
+  test("New secret rejects an existing name without calling createSecret", async () => {
+    render(<SecretsPage info={session} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "New secret" }));
+    fireEvent.input(screen.getByLabelText("Secret name"), { target: { value: "openai" } });
+    fireEvent.input(screen.getByLabelText("Secret value"), { target: { value: "overwrite" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create secret" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/already exists/i);
+    expect(alert.textContent).toMatch(/Replace value/i);
+    expect(api.createSecret).not.toHaveBeenCalled();
+    expect((screen.getByLabelText("Secret name") as HTMLInputElement).value).toBe("openai");
+  });
+
+  test("replace success keeps unsaved metadata edits in the detail form", async () => {
+    api.createSecret.mockResolvedValue(
+      metadata({
+        description: "Server description",
+        source: "bitwarden",
+        bw_ref: "bw:item/field",
+      })
+    );
+    render(<SecretsPage info={session} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "openai" }));
+    fireEvent.input(screen.getByLabelText("Description"), {
+      target: { value: "Unsaved description" },
+    });
+    fireEvent.change(screen.getByLabelText("Approval"), { target: { value: "auto" } });
+    fireEvent.click(screen.getByRole("button", { name: "Replace value" }));
+    fireEvent.input(screen.getByLabelText("Bitwarden reference"), {
+      target: { value: "bw:item/field" },
+    });
+    const submit = screen.getByRole("button", { name: "Replace secret value" }) as HTMLButtonElement;
+    submit.focus();
+    fireEvent.click(submit);
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Replace value" })
+    );
+
+    await waitFor(() =>
+      expect(api.createSecret).toHaveBeenCalledWith({
+        name: "openai",
+        bw_ref: "bw:item/field",
+      })
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    const row = screen.getByRole("button", { name: "openai" }).closest("tr");
+    expect(row).not.toBeNull();
+    await waitFor(() => expect(within(row!).getByText("Bitwarden")).toBeTruthy());
+    expect((screen.getByLabelText("Description") as HTMLInputElement).value).toBe(
+      "Unsaved description"
+    );
+    expect((screen.getByLabelText("Approval") as HTMLSelectElement).value).toBe("auto");
+    expect((screen.getByLabelText("Folder") as HTMLSelectElement).value).toBe("ai");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Secrets" }))
+    );
+  });
+
+  test("focus moves to the page heading when delete succeeds and removes the trigger", async () => {
+    render(<SecretsPage info={session} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "openai" }));
+    const deleteButton = screen.getByRole("button", { name: "Delete secret" }) as HTMLButtonElement;
+    deleteButton.focus();
+    fireEvent.click(deleteButton);
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Delete secret" })
+    );
+
+    await waitFor(() => expect(api.deleteSecret).toHaveBeenCalledWith("openai"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Secrets" }))
+    );
+    expect(document.activeElement).not.toBe(document.body);
   });
 });
 

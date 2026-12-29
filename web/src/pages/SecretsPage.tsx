@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { createSecret, deleteSecret, listSecrets, updateSecret } from "../api/client";
 import type {
   Approval,
@@ -107,6 +107,7 @@ export function SecretsPage({ info }: { info: SessionInfo }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const pageTitleRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -182,6 +183,12 @@ export function SecretsPage({ info }: { info: SessionInfo }) {
     const name = createForm.name.trim();
     if (name === "") {
       setError("Secret name is required. Enter a name and try again.");
+      return;
+    }
+    if ((secrets ?? []).some((secret) => secret.name === name)) {
+      setError(
+        `Secret "${name}" already exists. Select it from the list and use Replace value to change its value.`
+      );
       return;
     }
     const source = buildSource(createForm);
@@ -279,16 +286,6 @@ export function SecretsPage({ info }: { info: SessionInfo }) {
     try {
       const updated = await createSecret({ name, ...source });
       setSecrets((previous) => upsertSecret(previous ?? [], updated));
-      setDetail((previous) =>
-        previous && previous.name === name
-          ? {
-              name: updated.name,
-              description: updated.description,
-              folder: updated.folder,
-              approval: updated.approval,
-            }
-          : previous
-      );
       setReplaceForm(null);
       setConfirmReplace(false);
       setNotice(`Replaced the value for "${updated.name}".`);
@@ -342,7 +339,7 @@ export function SecretsPage({ info }: { info: SessionInfo }) {
     <section class="page" aria-labelledby="page-title">
       <div class="page-header">
         <div>
-          <h1 id="page-title">Secrets</h1>
+          <h1 id="page-title" ref={pageTitleRef} tabIndex={-1}>Secrets</h1>
           <p class="page-subtitle">Metadata only. Secret values are write-only.</p>
         </div>
         <button
@@ -769,6 +766,7 @@ export function SecretsPage({ info }: { info: SessionInfo }) {
           confirmLabel="Delete secret"
           busy={busy}
           error={dialogError}
+          fallbackFocus={() => pageTitleRef.current}
           onConfirm={confirmDeleteSecret}
           onCancel={() => {
             if (busy) return;
@@ -786,6 +784,7 @@ export function SecretsPage({ info }: { info: SessionInfo }) {
           confirmLabel="Replace value"
           busy={busy}
           error={dialogError}
+          fallbackFocus={() => pageTitleRef.current}
           onConfirm={confirmReplaceValue}
           onCancel={() => {
             if (busy) return;

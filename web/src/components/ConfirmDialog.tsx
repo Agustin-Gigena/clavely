@@ -6,6 +6,7 @@ interface ConfirmDialogProps {
   confirmLabel: string;
   busy?: boolean;
   error?: string | null;
+  fallbackFocus?: () => HTMLElement | null;
   onConfirm: () => void;
   onCancel: () => void;
   children?: ComponentChildren;
@@ -16,6 +17,7 @@ export function ConfirmDialog({
   confirmLabel,
   busy = false,
   error = null,
+  fallbackFocus,
   onConfirm,
   onCancel,
   children,
@@ -24,10 +26,26 @@ export function ConfirmDialog({
   const cancelRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     cancelRef.current?.focus();
     return () => {
-      previousFocus?.focus();
+      queueMicrotask(() => {
+        if (
+          previousFocus &&
+          previousFocus !== document.body &&
+          previousFocus !== document.documentElement &&
+          previousFocus.isConnected
+        ) {
+          previousFocus.focus();
+          return;
+        }
+        const target = fallbackFocus?.() ?? document.querySelector<HTMLElement>("main h1");
+        if (target) {
+          if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
+          target.focus();
+        }
+      });
     };
   }, []);
 
