@@ -384,7 +384,7 @@ impl Vault {
                 .map_err(|_| VaultError::Corrupt)?;
             migrated.push((name, new_blob, owner_wrap));
         }
-        self.with_write_tx(|conn| {
+        self.with_write_tx_unchecked(|conn| {
             for (name, new_blob, owner_wrap) in migrated {
                 conn.execute(
                     "UPDATE secrets SET value_enc = ?2 WHERE name = ?1",
@@ -562,11 +562,28 @@ impl Vault {
         &self,
         f: impl FnOnce(&Connection) -> Result<T, VaultError>,
     ) -> Result<T, VaultError> {
+        self.with_write_tx_inner(true, f)
+    }
+
+    fn with_write_tx_unchecked<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T, VaultError>,
+    ) -> Result<T, VaultError> {
+        self.with_write_tx_inner(false, f)
+    }
+
+    fn with_write_tx_inner<T>(
+        &self,
+        require_sealed_mac: bool,
+        f: impl FnOnce(&Connection) -> Result<T, VaultError>,
+    ) -> Result<T, VaultError> {
         self.conn.execute_batch("BEGIN IMMEDIATE;")?;
-        if let Some(key) = self.metadata_mac_key.as_ref() {
-            if let Err(error) = self.verify_metadata_mac_with_key(key) {
-                let _ = self.conn.execute_batch("ROLLBACK;");
-                return Err(error);
+        if require_sealed_mac {
+            if let Some(key) = self.metadata_mac_key.as_ref() {
+                if let Err(error) = self.verify_metadata_mac_with_key(key, true) {
+                    let _ = self.conn.execute_batch("ROLLBACK;");
+                    return Err(error);
+                }
             }
         }
         match f(&self.conn) {
@@ -589,10 +606,19 @@ impl Vault {
 
     pub fn verify_metadata_mac(&self, master: &Cipher) -> Result<(), VaultError> {
         let key = metadata_mac_key(master);
-        self.verify_metadata_mac_with_key(&key)
+        self.verify_metadata_mac_with_key(&key, false)
     }
 
-    fn verify_metadata_mac_with_key(&self, key: &[u8; 32]) -> Result<(), VaultError> {
+    pub fn verify_metadata_mac_required(&self, master: &Cipher) -> Result<(), VaultError> {
+        let key = metadata_mac_key(master);
+        self.verify_metadata_mac_with_key(&key, true)
+    }
+
+    fn verify_metadata_mac_with_key(
+        &self,
+        key: &[u8; 32],
+        require_sealed: bool,
+    ) -> Result<(), VaultError> {
         let expected = compute_metadata_mac(&self.conn, key)?;
         let stored: Option<String> = self
             .conn
@@ -610,7 +636,7 @@ impl Vault {
                 }
                 Ok(())
             }
-            None if self.schema_version()? >= 4 => Err(VaultError::Corrupt),
+            None if require_sealed || self.schema_version()? >= 4 => Err(VaultError::Corrupt),
             None => Ok(()),
         }
     }
