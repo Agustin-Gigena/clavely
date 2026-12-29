@@ -25,7 +25,7 @@ Install clavely (a local secret broker CLI for coding agents) in the harness you
 ## 2. Install the agent skill
 
 1. Find the user-level (global) skills directory for the harness that invoked you, using its existing skill files or documentation. Prefer the global/user skills directory so the skill works in every project; if the harness only supports project skills, tell the user where it was installed.
-   - Check the harness's current documentation for the exact global path; do not assume a path from its config directory. For example, Cursor CLI (terminal UI) reads user skills from `~/.agents/skills` (shared with compatible harnesses) or `~/.grok/skills`, while `~/.cursor/skills` is used by the Cursor editor/Agents Window. Use the path documented for the harness that invoked you and report it.
+   - Check the harness's current documentation for the exact global path; do not assume a path from its config directory. For example, Cursor CLI (terminal UI) reads user skills from `~/.agents/skills` (shared with compatible harnesses) or `~/.grok/skills`, while `~/.cursor/skills` is used by the Cursor editor/Agents Window. omp reads user skills from `~/.agents/skills` and project skills from `.omp/skills`. Use the path documented for the harness that invoked you and report it.
 2. Create `<skills-dir>/clavely/` if needed and write the skill there:
    ```sh
    npx --yes clavely skill > "<skills-dir>/clavely/SKILL.md"
@@ -55,7 +55,7 @@ Install clavely (a local secret broker CLI for coding agents) in the harness you
    }
    ```
    The user later adds `"env": { "CLAVELY_API_KEY": "clv_..." }` to this server entry; do not write a placeholder key value verbatim.
-   Follow the harness's actual schema; it may not use `mcpServers` at the top level (OpenCode, for example, uses an `mcp` object with `type: "local"` and `command` as an array). If the harness exposes a non-interactive CLI for MCP registration, prefer that CLI and use the same command and args.
+   Follow the harness's actual schema; it may not use `mcpServers` at the top level (OpenCode, for example, uses an `mcp` object with `type: "local"` and `command` as an array). omp reads project MCP servers from `.omp/mcp.json` using the standard `mcpServers` object. If the harness exposes a non-interactive CLI for MCP registration, prefer that CLI and use the same command and args.
 4. Validate the resulting configuration file (for JSON, parse it with a JSON parser). Do not leave a partially written or invalid config.
 
 ## 4. Verify and report

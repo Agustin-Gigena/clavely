@@ -104,7 +104,7 @@ Feature options:
 | `clavelyVersion` | `latest` | npm version or dist-tag to install. |
 | `installAgentSkill` | `false` | Write `.agents/skills/clavely/SKILL.md` and project symlinks for supported harnesses. |
 | `installMCPServer` | `false` | Configure project-level MCP files for the selected harnesses. |
-| `mcpHarnesses` | `""` | Comma-separated harnesses (`agents`, `claude`, `codex`, `opencode`, `gemini`, `copilot`, `cursor`, `qwen`, `pi`, `oh-my-pi`, or `all`). Empty writes only `.agents/mcp.json` when `installMCPServer` is enabled. |
+| `mcpHarnesses` | `""` | Comma-separated harnesses (`agents`, `claude`, `codex`, `opencode`, `gemini`, `copilot`, `cursor`, `qwen`, `pi`, `omp`, or `all`). Empty writes only `.agents/mcp.json` when `installMCPServer` is enabled. |
 | `importLocalConfig` | `false` | Copy a mounted local `vault.db` into the container's `CLAVELY_HOME` (the host config directory must be mounted first). |
 | `localConfigPath` | `""` | Container path to the mounted config directory or `vault.db`; empty auto-detects common mount locations such as `/mnt/clavely` and `/mnt/host-home/.config/clavely`. |
 

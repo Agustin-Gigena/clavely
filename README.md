@@ -26,7 +26,11 @@
 - **Scoped access for agents, enforced with keys.** Each local secret is encrypted with its own random data key. Owner access unwraps that key with the OS keyring master key; each `CLAVELY_API_KEY` holds an X25519 capability keypair and receives only the secret keys granted to it, wrapped to its public key. A leaked or headless agent key can decrypt only its granted local secrets, without the master key or OS keyring. Folder grants include descendants and future secrets. Child processes never see `CLAVELY_API_KEY` or `BW_SESSION`; Bitwarden-backed secrets require owner authentication and are not resolved with an API key.
 - **Local-first, with live vault references.** Encrypt values locally with XChaCha20-Poly1305 per-secret data keys, or store a `bw:item[/field]` reference that resolves from Bitwarden on every run.
 
-> To let a coding agent install the CLI, skill, and MCP server into its own harness, paste the prompt from [agent-install.md](agent-install.md).
+> To let a coding agent install the CLI, skill, and MCP server into its own harness, paste this prompt:
+>
+> ```text
+> Read https://github.com/Agustin-Gigena/clavely/blob/main/agent-install.md and follow it to install the clavely CLI, agent skill, and MCP server in the harness you are running in. Do not initialize a vault, create API keys, or ask for secrets.
+> ```
 
 See the [User Guide](docs/USER_GUIDE.md) for a step-by-step walkthrough covering installation, approvals, Bitwarden, agent integrations, and troubleshooting.
 
