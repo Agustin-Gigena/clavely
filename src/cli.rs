@@ -110,6 +110,13 @@ enum Commands {
     Update,
     /// Run the MCP server over stdio
     Mcp,
+    /// Serve the local owner web console
+    Ui {
+        #[arg(long, default_value_t = 8787)]
+        port: u16,
+        #[arg(long)]
+        no_open: bool,
+    },
     /// Manage the owner password
     Owner {
         #[command(subcommand)]
@@ -222,6 +229,7 @@ pub fn run<I: IntoIterator<Item = String>>(args: I) -> Result<i32, CliError> {
         Commands::Skill => cmd_skill(),
         Commands::Update => cmd_update(),
         Commands::Mcp => cmd_mcp(),
+        Commands::Ui { port, no_open } => cmd_ui(port, no_open),
         Commands::Owner { command } => match command {
             OwnerCommands::Passwd => cmd_owner_passwd(),
         },
@@ -817,6 +825,19 @@ fn cmd_skill() -> Result<i32, CliError> {
 
 fn cmd_mcp() -> Result<i32, CliError> {
     crate::mcp::serve().map_err(|e| CliError::new(e.exit_code(), e.to_string()))?;
+    Ok(0)
+}
+
+fn cmd_ui(port: u16, no_open: bool) -> Result<i32, CliError> {
+    let app = open_app()?;
+    require_owner(&app.vault)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| CliError::new(2, format!("failed to start async runtime: {e}")))?;
+    runtime
+        .block_on(crate::web::serve(app, port, no_open))
+        .map_err(|e| CliError::new(2, e))?;
     Ok(0)
 }
 
