@@ -88,7 +88,7 @@ describe("ApiKeysPage", () => {
       expect(api.createKey).toHaveBeenCalledWith({
         name: "ci",
         secrets: ["openai", "github"],
-        folders: ["ai"],
+        folders: ["ai", "ai/models"],
       })
     );
 
@@ -220,18 +220,54 @@ describe("ApiKeysPage", () => {
     expect(rootItem!.contains(aiItem!)).toBe(true);
     expect(aiItem!.contains(modelsItem!)).toBe(true);
 
-    fireEvent.click(root);
+    expect(root.getAttribute("aria-selected")).toBe("false");
+    expect(ai.getAttribute("aria-selected")).toBe("false");
+    expect(models.getAttribute("aria-selected")).toBe("false");
+
     fireEvent.click(ai);
+    expect(ai.getAttribute("aria-selected")).toBe("true");
+    expect(models.getAttribute("aria-selected")).toBe("true");
+    expect(root.getAttribute("aria-selected")).toBe("false");
+
     fireEvent.click(models);
+    expect(ai.getAttribute("aria-selected")).toBe("false");
+    expect(models.getAttribute("aria-selected")).toBe("false");
+
+    fireEvent.click(ai);
     fireEvent.click(screen.getByRole("button", { name: "Create key" }));
 
     await waitFor(() =>
       expect(api.createKey).toHaveBeenCalledWith({
         name: "nested",
         secrets: ["openai"],
-        folders: ["", "ai", "ai/models"],
+        folders: ["ai", "ai/models"],
       })
     );
+  });
+
+  test("selecting Root selects every folder and unselecting a child clears its ancestors", async () => {
+    render(<ApiKeysPage />);
+
+    await screen.findByRole("button", { name: "agent" });
+    fireEvent.click(screen.getByRole("button", { name: "New key" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "New key folders" }));
+    const root = screen.getByRole("option", { name: "New key folder Root" });
+    const ai = screen.getByRole("option", { name: "New key folder ai" });
+    const models = screen.getByRole("option", { name: "New key folder ai/models" });
+    const work = screen.getByRole("option", { name: "New key folder work" });
+    const clients = screen.getByRole("option", { name: "New key folder work/clients" });
+
+    fireEvent.click(root);
+    for (const option of [root, ai, models, work, clients]) {
+      expect(option.getAttribute("aria-selected")).toBe("true");
+    }
+
+    fireEvent.click(models);
+    expect(root.getAttribute("aria-selected")).toBe("false");
+    expect(ai.getAttribute("aria-selected")).toBe("false");
+    expect(models.getAttribute("aria-selected")).toBe("false");
+    expect(work.getAttribute("aria-selected")).toBe("true");
+    expect(clients.getAttribute("aria-selected")).toBe("true");
   });
 
   test("filters dropdown options and keeps folder ancestors in the tree", async () => {

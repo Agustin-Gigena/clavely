@@ -87,6 +87,29 @@ function toggleValue(values: string[], value: string): string[] {
     : [...values, value];
 }
 
+function folderSubtree(node: FolderNode, folder: string): string[] {
+  if (node.folder === folder) {
+    return [
+      node.folder,
+      ...node.children.flatMap((child) => folderSubtree(child, child.folder)),
+    ];
+  }
+  for (const child of node.children) {
+    const subtree = folderSubtree(child, folder);
+    if (subtree.length > 0) return subtree;
+  }
+  return [];
+}
+
+function ancestorFolders(folder: string): string[] {
+  const segments = folder.split("/");
+  const ancestors = [""];
+  for (let i = 1; i < segments.length; i += 1) {
+    ancestors.push(segments.slice(0, i).join("/"));
+  }
+  return ancestors;
+}
+
 function filterFolderTree(node: FolderNode, query: string): FolderNode | null {
   if (query === "") return node;
   const matches = displayFolder(node.folder).toLowerCase().includes(query);
@@ -400,10 +423,15 @@ function ScopeFields({
     });
   };
   const toggleFolder = (folder: string) => {
-    onChange({
-      secrets: selectedSecrets,
-      folders: toggleValue(selectedFolders, folder),
-    });
+    const subtree = folderSubtree(folderTree, folder);
+    const removing = selectedFolders.includes(folder);
+    const ancestors = ancestorFolders(folder);
+    const folders = removing
+      ? selectedFolders.filter(
+          (item) => !subtree.includes(item) && !ancestors.includes(item)
+        )
+      : Array.from(new Set([...selectedFolders, ...subtree]));
+    onChange({ secrets: selectedSecrets, folders });
   };
 
   return (
@@ -450,7 +478,7 @@ function ScopeFields({
           );
         }}
       </FilterableDropdown>
-      <p class="hint">Granting a folder includes its subfolders; Root covers every folder.</p>
+      <p class="hint">Selecting a folder selects its subfolders; Root covers every folder.</p>
     </div>
   );
 }
