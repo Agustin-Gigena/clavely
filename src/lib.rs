@@ -11,3 +11,4 @@ pub mod run;
 pub mod service;
 pub mod skill;
 pub mod vault;
+pub mod web;
