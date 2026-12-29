@@ -61,6 +61,15 @@ function displayFolder(folder: string): string {
   return folder === "" ? "Root" : folder;
 }
 
+function readFolderQuery(): string {
+  return new URLSearchParams(window.location.search).get("folder") ?? "";
+}
+
+function folderMatches(filter: string, folder: string): boolean {
+  if (filter === "") return true;
+  return folder === filter || folder.startsWith(`${filter}/`);
+}
+
 function buildFolderOptions(secrets: SecretMetadata[], current: string): string[] {
   const values = new Set<string>([""]);
   secrets.forEach((secret) => values.add(secret.folder));
@@ -86,13 +95,20 @@ function upsertSecret(list: SecretMetadata[], secret: SecretMetadata): SecretMet
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export function SecretsPage({ info }: { info: SessionInfo }) {
+export function SecretsPage({ info, folder }: { info: SessionInfo; folder?: string }) {
   const [secrets, setSecrets] = useState<SecretMetadata[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  const [folderFilter, setFolderFilter] = useState(() =>
+    folder === undefined ? readFolderQuery() : folder
+  );
+
+  useEffect(() => {
+    if (folder !== undefined) setFolderFilter(folder);
+  }, [folder]);
 
   const [selectedName, setSelectedName] = useState<string | null>(null);
   const [detail, setDetail] = useState<DetailFormState | null>(null);
@@ -131,6 +147,7 @@ export function SecretsPage({ info }: { info: SessionInfo }) {
 
   const visibleSecrets = (secrets ?? []).filter((secret) => {
     if (!matchesFilter(secret, filter)) return false;
+    if (!folderMatches(folderFilter, secret.folder)) return false;
     const needle = query.trim().toLowerCase();
     if (needle === "") return true;
     return (
@@ -334,6 +351,7 @@ export function SecretsPage({ info }: { info: SessionInfo }) {
     secrets ?? [],
     createForm?.folder ?? detail?.folder ?? ""
   );
+  const filterFolderOptions = buildFolderOptions(secrets ?? [], folderFilter);
 
   return (
     <section class="page" aria-labelledby="page-title">
@@ -526,6 +544,20 @@ export function SecretsPage({ info }: { info: SessionInfo }) {
                   onInput={(event) => setQuery(event.currentTarget.value)}
                 />
               </div>
+              <div class="field folder-filter-field">
+                <label for="secrets-folder-filter">Filter by folder</label>
+                <select
+                  id="secrets-folder-filter"
+                  value={folderFilter}
+                  onChange={(event) => setFolderFilter(event.currentTarget.value)}
+                >
+                  {filterFolderOptions.map((folderOption) => (
+                    <option key={folderOption} value={folderOption}>
+                      {folderOption === "" ? "All folders" : folderOption}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div class="filter-group" role="group" aria-label="Filter secrets">
                 {FILTERS.map((item) => (
                   <button
@@ -546,7 +578,7 @@ export function SecretsPage({ info }: { info: SessionInfo }) {
                 No secrets yet. Use New secret to store your first secret.
               </p>
             ) : visibleSecrets.length === 0 ? (
-              <p class="panel empty-state">No secrets match the current search and filter.</p>
+              <p class="panel empty-state">No secrets match the current search and filters.</p>
             ) : (
               <div class="secrets-layout">
                 <div class="panel table-panel">
