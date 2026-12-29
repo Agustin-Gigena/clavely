@@ -62,6 +62,7 @@ impl App {
         store.set(&cipher.key_bytes())?;
         let vault = Vault::open_with_master(&db, &cipher)?;
         vault.seal_metadata_mac(&cipher)?;
+        store.mark_sealed()?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -81,9 +82,17 @@ impl App {
         let cipher =
             Cipher::from_bytes(&key).map_err(|_| AppError::KeyStore(KeyStoreError::InvalidKey))?;
         let vault = Vault::open_with_master(&db, &cipher)?;
-        vault.verify_metadata_mac(&cipher)?;
+        let sealed = store.sealed()?;
+        if sealed {
+            vault.verify_metadata_mac_required(&cipher)?;
+        } else {
+            vault.verify_metadata_mac(&cipher)?;
+        }
         vault.migrate_encryption(&cipher)?;
         vault.seal_metadata_mac_after_migration(&cipher)?;
+        if !sealed {
+            store.mark_sealed()?;
+        }
         Ok(Self { vault, cipher })
     }
 }

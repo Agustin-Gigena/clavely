@@ -3,6 +3,7 @@ use thiserror::Error;
 
 const SERVICE: &str = "clavely";
 const ACCOUNT: &str = "master-key";
+const SEALED_ACCOUNT: &str = "metadata-sealed";
 
 #[cfg(feature = "test-keyring")]
 use std::fs;
@@ -22,6 +23,9 @@ pub enum KeyStoreError {
 pub trait MasterKeyStore: Send + Sync {
     fn get(&self) -> Result<Option<[u8; 32]>, KeyStoreError>;
     fn set(&self, key: &[u8; 32]) -> Result<(), KeyStoreError>;
+    /// Out-of-band anchor that this vault has been sealed under the metadata MAC.
+    fn sealed(&self) -> Result<bool, KeyStoreError>;
+    fn mark_sealed(&self) -> Result<(), KeyStoreError>;
 }
 
 pub struct OsKeyring;
@@ -48,6 +52,24 @@ impl MasterKeyStore for OsKeyring {
             .set_password(&hex::encode(key))
             .map_err(|e| KeyStoreError::Keyring(e.to_string()))
     }
+
+    fn sealed(&self) -> Result<bool, KeyStoreError> {
+        let entry = keyring::Entry::new(SERVICE, SEALED_ACCOUNT)
+            .map_err(|e| KeyStoreError::Keyring(e.to_string()))?;
+        match entry.get_password() {
+            Ok(value) => Ok(value == "1"),
+            Err(keyring::Error::NoEntry) => Ok(false),
+            Err(e) => Err(KeyStoreError::Keyring(e.to_string())),
+        }
+    }
+
+    fn mark_sealed(&self) -> Result<(), KeyStoreError> {
+        let entry = keyring::Entry::new(SERVICE, SEALED_ACCOUNT)
+            .map_err(|e| KeyStoreError::Keyring(e.to_string()))?;
+        entry
+            .set_password("1")
+            .map_err(|e| KeyStoreError::Keyring(e.to_string()))
+    }
 }
 
 #[cfg(feature = "test-keyring")]
@@ -72,6 +94,18 @@ impl MasterKeyStore for TestFileKeyStore {
             fs::create_dir_all(parent)?;
         }
         fs::write(&self.path, hex::encode(key))?;
+        Ok(())
+    }
+
+    fn sealed(&self) -> Result<bool, KeyStoreError> {
+        Ok(self.path.with_extension("sealed").exists())
+    }
+
+    fn mark_sealed(&self) -> Result<(), KeyStoreError> {
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(self.path.with_extension("sealed"), "1")?;
         Ok(())
     }
 }

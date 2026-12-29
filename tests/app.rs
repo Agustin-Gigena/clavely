@@ -5,14 +5,37 @@ use clavely::providers::{resolve_secret, KeyMaterial};
 use clavely::vault::{Approval, NewSecret, SecretValue, VaultError};
 use std::sync::Mutex;
 
-struct FakeStore(Mutex<Option<[u8; 32]>>);
+#[derive(Default)]
+struct FakeState {
+    key: Option<[u8; 32]>,
+    sealed: bool,
+}
+
+struct FakeStore(Mutex<FakeState>);
+
+impl FakeStore {
+    fn new(key: Option<[u8; 32]>) -> Self {
+        Self(Mutex::new(FakeState { key, sealed: false }))
+    }
+
+    fn clear_sealed(&self) {
+        self.0.lock().unwrap().sealed = false;
+    }
+}
 
 impl MasterKeyStore for FakeStore {
     fn get(&self) -> Result<Option<[u8; 32]>, KeyStoreError> {
-        Ok(*self.0.lock().unwrap())
+        Ok(self.0.lock().unwrap().key)
     }
     fn set(&self, key: &[u8; 32]) -> Result<(), KeyStoreError> {
-        *self.0.lock().unwrap() = Some(*key);
+        self.0.lock().unwrap().key = Some(*key);
+        Ok(())
+    }
+    fn sealed(&self) -> Result<bool, KeyStoreError> {
+        Ok(self.0.lock().unwrap().sealed)
+    }
+    fn mark_sealed(&self) -> Result<(), KeyStoreError> {
+        self.0.lock().unwrap().sealed = true;
         Ok(())
     }
 }
@@ -21,9 +44,10 @@ impl MasterKeyStore for FakeStore {
 fn init_creates_vault_key_and_permissions() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
-    let store = FakeStore(Mutex::new(None));
+    let store = FakeStore::new(None);
     let app = App::init(&home, &store).unwrap();
     assert_eq!(store.get().unwrap(), Some(app.cipher.key_bytes()));
+    assert!(store.sealed().unwrap());
     assert!(db_path(&home).exists());
 
     #[cfg(unix)]
@@ -44,7 +68,7 @@ fn init_creates_vault_key_and_permissions() {
 fn init_twice_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
-    let store = FakeStore(Mutex::new(None));
+    let store = FakeStore::new(None);
     App::init(&home, &store).unwrap();
     assert!(matches!(
         App::init(&home, &store),
@@ -56,13 +80,13 @@ fn init_twice_is_rejected() {
 fn open_requires_stored_key_and_vault() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
-    let empty = FakeStore(Mutex::new(None));
+    let empty = FakeStore::new(None);
     assert!(matches!(
         App::open(&home, &empty),
         Err(AppError::NotInitialized)
     ));
 
-    let keyed = FakeStore(Mutex::new(Some([9u8; 32])));
+    let keyed = FakeStore::new(Some([9u8; 32]));
     assert!(matches!(
         App::open(&home, &keyed),
         Err(AppError::NotInitialized)
@@ -73,7 +97,7 @@ fn open_requires_stored_key_and_vault() {
 fn reopened_app_decrypts_existing_secret() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
-    let store = FakeStore(Mutex::new(None));
+    let store = FakeStore::new(None);
     let app = App::init(&home, &store).unwrap();
     let dek = Cipher::generate();
     let blob = dek.encrypt("API_KEY", "s3cr3t-value").unwrap();
@@ -110,9 +134,9 @@ fn reopened_app_decrypts_existing_secret() {
 fn open_with_existing_vault_but_missing_master_key_is_key_store_error() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
-    let store = FakeStore(Mutex::new(None));
+    let store = FakeStore::new(None);
     App::init(&home, &store).unwrap();
-    let empty = FakeStore(Mutex::new(None));
+    let empty = FakeStore::new(None);
     assert!(matches!(
         App::open(&home, &empty),
         Err(AppError::KeyStore(KeyStoreError::MissingKey))
@@ -123,7 +147,7 @@ fn open_with_existing_vault_but_missing_master_key_is_key_store_error() {
 fn v2_local_secret_migrates_to_per_secret_dek_on_open() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
-    let store = FakeStore(Mutex::new(None));
+    let store = FakeStore::new(None);
     let app = App::init(&home, &store).unwrap();
     let old_blob = app.cipher.encrypt("OLD_KEY", "legacy-secret").unwrap();
     app.vault
@@ -132,6 +156,44 @@ fn v2_local_secret_migrates_to_per_secret_dek_on_open() {
             description: "legacy".into(),
             approval: Approval::Ask,
             value: SecretValue::Local(old_blob),
+        })
+        .unwrap();
+    drop(app);
+    store.clear_sealed();
+    {
+        let conn = rusqlite::Connection::open(db_path(&home)).unwrap();
+        conn.execute("DELETE FROM settings WHERE key = 'metadata_mac'", [])
+            .unwrap();
+        conn.execute(
+            "UPDATE settings SET value = '2' WHERE key = 'schema_version'",
+            [],
+        )
+        .unwrap();
+    }
+
+    let reopened = App::open(&home, &store).unwrap();
+    assert!(store.sealed().unwrap());
+    assert_eq!(reopened.vault.schema_version().unwrap(), 4);
+    let record = reopened.vault.get("OLD_KEY").unwrap().unwrap();
+    let owner = KeyMaterial::Owner(&reopened.cipher);
+    assert_eq!(
+        &*resolve_secret(&reopened.vault, &owner, &record).unwrap(),
+        "legacy-secret"
+    );
+}
+
+#[test]
+fn downgraded_anchored_vault_without_v3_artifacts_fails_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let store = FakeStore::new(None);
+    let app = App::init(&home, &store).unwrap();
+    app.vault
+        .upsert(&NewSecret {
+            name: "API_KEY".into(),
+            description: "demo".into(),
+            approval: Approval::Ask,
+            value: SecretValue::Bitwarden("bw:item".into()),
         })
         .unwrap();
     drop(app);
@@ -145,22 +207,17 @@ fn v2_local_secret_migrates_to_per_secret_dek_on_open() {
         )
         .unwrap();
     }
-
-    let reopened = App::open(&home, &store).unwrap();
-    assert_eq!(reopened.vault.schema_version().unwrap(), 4);
-    let record = reopened.vault.get("OLD_KEY").unwrap().unwrap();
-    let owner = KeyMaterial::Owner(&reopened.cipher);
-    assert_eq!(
-        &*resolve_secret(&reopened.vault, &owner, &record).unwrap(),
-        "legacy-secret"
-    );
+    assert!(matches!(
+        App::open(&home, &store),
+        Err(AppError::Vault(VaultError::Corrupt))
+    ));
 }
 
 #[test]
 fn downgraded_vault_with_v3_artifacts_fails_open() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
-    let store = FakeStore(Mutex::new(None));
+    let store = FakeStore::new(None);
     let app = App::init(&home, &store).unwrap();
     let dek = Cipher::generate();
     let blob = dek.encrypt("API_KEY", "secret-value").unwrap();
@@ -178,6 +235,7 @@ fn downgraded_vault_with_v3_artifacts_fails_open() {
         .unwrap();
     app.vault.set_secret_key("API_KEY", &owner_wrap).unwrap();
     drop(app);
+    store.clear_sealed();
     {
         let conn = rusqlite::Connection::open(db_path(&home)).unwrap();
         conn.execute("DELETE FROM settings WHERE key = 'metadata_mac'", [])
@@ -192,10 +250,33 @@ fn downgraded_vault_with_v3_artifacts_fails_open() {
 }
 
 #[test]
+fn schema_v3_without_mac_fails_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let store = FakeStore::new(None);
+    App::init(&home, &store).unwrap();
+    store.clear_sealed();
+    {
+        let conn = rusqlite::Connection::open(db_path(&home)).unwrap();
+        conn.execute("DELETE FROM settings WHERE key = 'metadata_mac'", [])
+            .unwrap();
+        conn.execute(
+            "UPDATE settings SET value = '3' WHERE key = 'schema_version'",
+            [],
+        )
+        .unwrap();
+    }
+    assert!(matches!(
+        App::open(&home, &store),
+        Err(AppError::Vault(VaultError::Corrupt))
+    ));
+}
+
+#[test]
 fn tampered_policy_metadata_fails_owner_open() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
-    let store = FakeStore(Mutex::new(None));
+    let store = FakeStore::new(None);
     let app = App::init(&home, &store).unwrap();
     app.vault
         .upsert(&NewSecret {
@@ -224,7 +305,7 @@ fn tampered_policy_metadata_fails_owner_open() {
 fn tampered_secret_reference_metadata_fails_owner_open() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
-    let store = FakeStore(Mutex::new(None));
+    let store = FakeStore::new(None);
     let app = App::init(&home, &store).unwrap();
     app.vault
         .upsert(&NewSecret {
@@ -253,7 +334,7 @@ fn tampered_secret_reference_metadata_fails_owner_open() {
 fn owner_metadata_changes_reseal_mac() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
-    let store = FakeStore(Mutex::new(None));
+    let store = FakeStore::new(None);
     let app = App::init(&home, &store).unwrap();
     app.vault
         .upsert(&NewSecret {
