@@ -392,7 +392,7 @@ clavely ui --port 9090 --no-open
 Authentication and session model:
 
 - Authentication requires the owner password on `/dev/tty` before the server binds. `CLAVELY_API_KEY` is ignored; an API key never grants access to the UI, and there is no web password prompt.
-- The server listens only on `127.0.0.1`. It prints a single-use bootstrap URL containing a token valid for 60 seconds. Opening the URL exchanges the token for an `HttpOnly; SameSite=Strict` session cookie and redirects to `/`.
+- The server listens only on `127.0.0.1`. It creates a single-use bootstrap token valid for 60 seconds and builds a bootstrap URL containing it. With `--no-open`, or when the browser launcher cannot start, the startup line prints that full URL so you can open it manually; a normal successful launch prints only the origin and browser-launched message, without the token. Opening the bootstrap URL exchanges the token for an `HttpOnly; SameSite=Strict` session cookie and redirects to `/`.
 - Every mutating API request must carry the session cookie, a matching `Origin` header, and the session's CSRF token. Requests with any other `Host` header are rejected. Responses include a strict Content-Security-Policy, and API responses use `Cache-Control: no-store`.
 - Sessions live in memory for the lifetime of the `clavely ui` process; stop it with Ctrl-C and restart to invalidate all sessions.
 
@@ -488,7 +488,7 @@ Exit codes:
 | `Bitwarden CLI 'bw' not found in PATH` | Install the Bitwarden CLI and ensure `bw` is on your `PATH`. |
 | `BW_SESSION is not set; run 'bw unlock' and export BW_SESSION` | Run `export BW_SESSION="$(bw unlock --raw)"` in the shell that invokes clavely (and before `init` if you selected Bitwarden storage). |
 | Bitwarden item or field not found / exit code 4 | Check the item name or ID and the field (`password`, `username`, `notes`, or custom field name), and make sure the field is not empty. |
-| `clavely ui: failed to bind 127.0.0.1:8787` | The port is already in use or unavailable. Start with `clavely ui --port <free-port>`. |
+| `failed to bind 127.0.0.1:8787` | The port is already in use or unavailable. Start with `clavely ui --port <free-port>`. |
 | `clavely ui: browser launcher unavailable` | No browser launcher (`xdg-open`, `open`, or `start`) is available. Open the printed bootstrap URL manually in a browser. |
 | Web UI asks for the owner password in the terminal | Expected: `clavely ui` authenticates on `/dev/tty` before starting and ignores `CLAVELY_API_KEY`. Run it from a terminal. |
 | `Value for NAME:` never appears in output | Value prompts are hidden and may require a controlling terminal; in automation pipe the value with `printf '%s' '...' \| clavely set NAME`. |
