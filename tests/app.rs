@@ -235,7 +235,6 @@ fn downgraded_vault_with_v3_artifacts_fails_open() {
         .unwrap();
     app.vault.set_secret_key("API_KEY", &owner_wrap).unwrap();
     drop(app);
-    store.clear_sealed();
     {
         let conn = rusqlite::Connection::open(db_path(&home)).unwrap();
         conn.execute("DELETE FROM settings WHERE key = 'metadata_mac'", [])
@@ -246,16 +245,63 @@ fn downgraded_vault_with_v3_artifacts_fails_open() {
         )
         .unwrap();
     }
-    assert!(App::open(&home, &store).is_err());
+    assert!(matches!(
+        App::open(&home, &store),
+        Err(AppError::Vault(VaultError::Corrupt))
+    ));
 }
 
 #[test]
-fn schema_v3_without_mac_fails_open() {
+fn legacy_v3_vault_migrates_and_seals_on_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let store = FakeStore::new(None);
+    let app = App::init(&home, &store).unwrap();
+    let dek = Cipher::generate();
+    let blob = dek.encrypt("API_KEY", "secret-value").unwrap();
+    let owner_wrap = app
+        .cipher
+        .wrap_key(&owner_wrap_context("API_KEY"), &dek.key_bytes())
+        .unwrap();
+    app.vault
+        .upsert(&NewSecret {
+            name: "API_KEY".into(),
+            description: "demo".into(),
+            approval: Approval::Ask,
+            value: SecretValue::Local(blob),
+        })
+        .unwrap();
+    app.vault.set_secret_key("API_KEY", &owner_wrap).unwrap();
+    drop(app);
+    store.clear_sealed();
+    {
+        let conn = rusqlite::Connection::open(db_path(&home)).unwrap();
+        conn.execute("DELETE FROM settings WHERE key = 'metadata_mac'", [])
+            .unwrap();
+        conn.execute(
+            "UPDATE settings SET value = '3' WHERE key = 'schema_version'",
+            [],
+        )
+        .unwrap();
+    }
+
+    let reopened = App::open(&home, &store).unwrap();
+    assert!(store.sealed().unwrap());
+    assert_eq!(reopened.vault.schema_version().unwrap(), 4);
+    let record = reopened.vault.get("API_KEY").unwrap().unwrap();
+    let owner = KeyMaterial::Owner(&reopened.cipher);
+    assert_eq!(
+        &*resolve_secret(&reopened.vault, &owner, &record).unwrap(),
+        "secret-value"
+    );
+}
+
+#[test]
+fn downgraded_anchored_schema_v3_without_mac_fails_open() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     let store = FakeStore::new(None);
     App::init(&home, &store).unwrap();
-    store.clear_sealed();
     {
         let conn = rusqlite::Connection::open(db_path(&home)).unwrap();
         conn.execute("DELETE FROM settings WHERE key = 'metadata_mac'", [])

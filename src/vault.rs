@@ -676,9 +676,7 @@ impl Vault {
                 }
                 Ok(())
             }
-            None if require_sealed || self.schema_version()? >= 3 || self.has_v3_artifacts()? => {
-                Err(VaultError::Corrupt)
-            }
+            None if require_sealed => Err(VaultError::Corrupt),
             None => Ok(()),
         }
     }

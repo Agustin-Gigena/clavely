@@ -2,6 +2,12 @@
 
 All notable changes to clavely are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/). While on 0.x, MINOR increments cover features and breaking changes.
 
+## [0.6.1] - 2026-12-29
+
+### Fixed
+
+- Legacy schema v2/v3 vaults from 0.4.x and earlier migrate to schema v4 on first owner open again when the key store has no sealed anchor; the missing metadata MAC is sealed after migration instead of returning `invalid stored data`. Already-anchored vaults still require the metadata MAC.
+
 ## [0.6.0] - 2026-12-29
 
 ### Added
@@ -14,7 +20,7 @@ All notable changes to clavely are documented here. Format follows [Keep a Chang
 
 - The web server binds only to `127.0.0.1` and enforces loopback `Host` checks, an owner-password login over loopback with per-process failure backoff and a password length cap, an in-memory `X-Clavely-Session` header (no ambient cookies), CSRF tokens and matching `Origin` on mutations, a strict Content-Security-Policy, and `no-store` API responses. No session bootstrap token is placed in browser URLs, process arguments, or logs.
 - Secret values are passed only into the shared owner mutation path from the create/replace handler; metadata responses and list endpoints never include values or API key tokens/hashes.
-- The long-lived web console re-verifies the metadata MAC before trusting the owner password hash or refreshing metadata MAC after a write, and verifies the MAC and owner hash in one read transaction. Owner open records an out-of-band sealed anchor in the key store and rejects a missing MAC on already-sealed vaults, schema v3 or later, or vaults with v3 artifacts, so downgrade-and-reseal tampering is refused while pre-v3 legacy migration remains available.
+- The long-lived web console re-verifies the metadata MAC before trusting the owner password hash or refreshing metadata MAC after a write, and verifies the MAC and owner hash in one read transaction. Owner open records an out-of-band sealed anchor in the key store and rejects a missing MAC on already-anchored vaults, so downgrade-and-reseal tampering is refused while legacy v2/v3 vault migration remains available.
 
 ### Changed
 
