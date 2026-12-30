@@ -166,34 +166,50 @@ describe("ApiKeysPage", () => {
     expect(screen.getByText(/No API keys yet/i)).toBeTruthy();
   });
 
-  test("grant and revoke select options and update the selected key", async () => {
-    api.grantKey.mockResolvedValue(keySummary({ secrets: ["openai", "github"] }));
-    api.revokeKey.mockResolvedValue(keySummary({ secrets: ["openai"] }));
+  test("editing the access list adds and removes grants and saves changes", async () => {
+    api.grantKey.mockResolvedValue(keySummary({ secrets: ["openai", "github"], folders: ["ai"] }));
+    api.revokeKey.mockResolvedValue(keySummary({ secrets: ["openai"], folders: ["ai"] }));
 
     render(<ApiKeysPage />);
 
     fireEvent.click(await screen.findByRole("button", { name: "agent" }));
-    fireEvent.click(screen.getByRole("combobox", { name: "Grant secrets" }));
-    fireEvent.click(screen.getByRole("option", { name: "Grant secret github" }));
-    fireEvent.click(screen.getByRole("button", { name: "Grant access" }));
-
-    await waitFor(() =>
-      expect(api.grantKey).toHaveBeenCalledWith("agent", { secrets: ["github"], folders: [] })
-    );
-    await waitFor(() =>
-      expect(screen.getByLabelText("Granted secrets").textContent).toContain("github")
+    expect(screen.getByRole("button", { name: "Save changes" }).hasAttribute("disabled")).toBe(
+      true
     );
 
-    fireEvent.click(screen.getByRole("combobox", { name: "Revoke secrets" }));
-    fireEvent.click(screen.getByRole("option", { name: "Revoke secret github" }));
-    fireEvent.click(screen.getByRole("button", { name: "Revoke access" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Key access secrets" }));
+    fireEvent.click(screen.getByRole("option", { name: "Key access secret github" }));
+    expect(screen.getByLabelText("Selected secrets").textContent).toContain("github");
+    expect(screen.getByRole("button", { name: "Save changes" }).hasAttribute("disabled")).toBe(
+      false
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() =>
-      expect(api.revokeKey).toHaveBeenCalledWith("agent", { secrets: ["github"], folders: [] })
+      expect(api.grantKey).toHaveBeenCalledWith("agent", {
+        secrets: ["github"],
+        folders: [],
+      })
     );
     await waitFor(() => {
-      expect(screen.getByLabelText("Granted secrets").textContent).toContain("openai");
-      expect(screen.getByLabelText("Granted secrets").textContent).not.toContain("github");
+      expect(screen.getByLabelText("Selected secrets").textContent).toContain("github");
+      expect(screen.getByRole("button", { name: "Save changes" }).hasAttribute("disabled")).toBe(
+        true
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove secret github" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      expect(api.revokeKey).toHaveBeenCalledWith("agent", {
+        secrets: ["github"],
+        folders: [],
+      })
+    );
+    await waitFor(() => {
+      expect(screen.getByLabelText("Selected secrets").textContent).toContain("openai");
+      expect(screen.getByLabelText("Selected secrets").textContent).not.toContain("github");
     });
   });
 

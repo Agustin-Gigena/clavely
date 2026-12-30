@@ -68,6 +68,28 @@ describe("FoldersPage", () => {
     expect(onNavigate).toHaveBeenCalledWith("/secrets?folder=work%2Fclients");
   });
 
+  test("collapses and expands nested folders", async () => {
+    api.getFolders.mockResolvedValue([
+      { folder: "work", secrets: ["work-secret"] },
+      { folder: "work/clients", secrets: ["client-secret"] },
+    ]);
+
+    render(<FoldersPage onNavigate={vi.fn()} />);
+
+    await screen.findByRole("link", { name: "clients" });
+    expect(screen.getByText("client-secret")).toBeTruthy();
+    expect(screen.getByText("work-secret")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Collapse folder work" }));
+    expect(screen.queryByText("client-secret")).toBeNull();
+    expect(screen.queryByText("work-secret")).toBeNull();
+    expect(screen.getByRole("button", { name: "Expand folder work" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand folder work" }));
+    expect(screen.getByText("client-secret")).toBeTruthy();
+    expect(screen.getByText("work-secret")).toBeTruthy();
+  });
+
   test("SecretsPage initializes its folder filter from the query string", async () => {
     window.history.replaceState({}, "", "/secrets?folder=work");
     api.listSecrets.mockResolvedValue([

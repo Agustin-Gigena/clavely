@@ -48,18 +48,54 @@ function FolderIcon() {
   );
 }
 
+function ChevronIcon({ open }: { open: boolean }) {
+  return (
+    <svg
+      class={`folder-chevron${open ? " is-open" : ""}`}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.8"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M9 6l6 6-6 6" />
+    </svg>
+  );
+}
+
 function FolderTreeItem({
   node,
   onNavigate,
+  collapsed,
+  onToggle,
 }: {
   node: FolderNode;
   onNavigate: (href: string) => void;
+  collapsed: Set<string>;
+  onToggle: (folder: string) => void;
 }) {
   const href = folderHref(node.folder);
   const secretCount = node.secrets.length;
+  const hasChildren = node.children.length > 0;
+  const open = !hasChildren || !collapsed.has(node.folder);
   return (
     <li class="folder-tree-item">
       <div class="folder-row">
+        {hasChildren ? (
+          <button
+            type="button"
+            class="folder-toggle"
+            aria-expanded={open}
+            aria-label={`${open ? "Collapse" : "Expand"} folder ${node.label}`}
+            onClick={() => onToggle(node.folder)}
+          >
+            <ChevronIcon open={open} />
+          </button>
+        ) : (
+          <span class="folder-toggle-spacer" aria-hidden="true" />
+        )}
         <a
           href={href}
           class="table-link folder-link"
@@ -72,7 +108,7 @@ function FolderTreeItem({
           {secretCount} {secretCount === 1 ? "secret" : "secrets"}
         </span>
       </div>
-      {secretCount > 0 && (
+      {open && secretCount > 0 && (
         <ul class="folder-secret-list" aria-label={`Secrets in ${node.label}`}>
           {node.secrets.map((secret) => (
             <li key={secret}>
@@ -81,10 +117,16 @@ function FolderTreeItem({
           ))}
         </ul>
       )}
-      {node.children.length > 0 && (
+      {open && hasChildren && (
         <ul class="folder-tree">
           {node.children.map((child) => (
-            <FolderTreeItem key={child.folder} node={child} onNavigate={onNavigate} />
+            <FolderTreeItem
+              key={child.folder}
+              node={child}
+              onNavigate={onNavigate}
+              collapsed={collapsed}
+              onToggle={onToggle}
+            />
           ))}
         </ul>
       )}
@@ -96,6 +138,15 @@ export function FoldersPage({ onNavigate }: { onNavigate: (href: string) => void
   const [folders, setFolders] = useState<FolderSummary[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const toggleFolder = (folder: string) => {
+    setCollapsed((previous) => {
+      const next = new Set(previous);
+      if (next.has(folder)) next.delete(folder);
+      else next.add(folder);
+      return next;
+    });
+  };
 
   useEffect(() => {
     let active = true;
@@ -147,7 +198,12 @@ export function FoldersPage({ onNavigate }: { onNavigate: (href: string) => void
             </div>
           </div>
           <ul class="folder-tree">
-            <FolderTreeItem node={buildFolderTree(folders)} onNavigate={onNavigate} />
+            <FolderTreeItem
+              node={buildFolderTree(folders)}
+              onNavigate={onNavigate}
+              collapsed={collapsed}
+              onToggle={toggleFolder}
+            />
           </ul>
         </div>
       )}

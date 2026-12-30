@@ -45,6 +45,21 @@ function displayFolder(folder: string): string {
   return folder === "" ? "Root" : folder;
 }
 
+function RemoveIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.8"
+      stroke-linecap="round"
+      aria-hidden="true"
+    >
+      <path d="M7 7l10 10M17 7L7 17" />
+    </svg>
+  );
+}
+
 function emptyScope(): ScopeState {
   return { secrets: [], folders: [] };
 }
@@ -60,25 +75,14 @@ function normalizeScope(scope: ScopeState): GrantInput | null {
   return { secrets, folders };
 }
 
-function secretOptions(summaries: FolderSummary[], extra: string[] = []): SecretOption[] {
+function secretOptions(summaries: FolderSummary[]): SecretOption[] {
   const byName = new Map<string, string>();
   summaries.forEach((summary) => {
     summary.secrets.forEach((name) => byName.set(name, summary.folder));
   });
-  extra.forEach((name) => {
-    if (!byName.has(name)) byName.set(name, "");
-  });
   return Array.from(byName, ([name, folder]) => ({ name, folder })).sort((a, b) =>
     a.name.localeCompare(b.name)
   );
-}
-
-function withExtraFolders(summaries: FolderSummary[], extra: string[]): FolderSummary[] {
-  const known = new Set(summaries.map((summary) => summary.folder));
-  const missing = extra.filter((folder) => !known.has(folder));
-  return missing.length === 0
-    ? summaries
-    : [...summaries, ...missing.map((folder) => ({ folder, secrets: [] }))];
 }
 
 function toggleValue(values: string[], value: string): string[] {
@@ -108,6 +112,25 @@ function ancestorFolders(folder: string): string[] {
     ancestors.push(segments.slice(0, i).join("/"));
   }
   return ancestors;
+}
+
+function toggleFolderValues(
+  folderTree: FolderNode,
+  selected: string[],
+  folder: string
+): string[] {
+  const subtree = folderSubtree(folderTree, folder);
+  if (selected.includes(folder)) {
+    const ancestors = ancestorFolders(folder);
+    return selected.filter((item) => !subtree.includes(item) && !ancestors.includes(item));
+  }
+  return Array.from(new Set([...selected, ...subtree]));
+}
+
+function sameValues(left: string[], right: string[]): boolean {
+  if (left.length !== right.length) return false;
+  const set = new Set(left);
+  return right.every((value) => set.has(value));
 }
 
 function filterFolderTree(node: FolderNode, query: string): FolderNode | null {
@@ -407,6 +430,7 @@ function ScopeFields({
   disabled,
   onChange,
   showHint = true,
+  addMode = false,
 }: {
   context: string;
   selectedSecrets: string[];
@@ -416,6 +440,7 @@ function ScopeFields({
   disabled: boolean;
   onChange: (next: ScopeState) => void;
   showHint?: boolean;
+  addMode?: boolean;
 }) {
   const folderTree = buildFolderTree(availableFolders);
   const toggleSecret = (name: string) => {
@@ -425,15 +450,10 @@ function ScopeFields({
     });
   };
   const toggleFolder = (folder: string) => {
-    const subtree = folderSubtree(folderTree, folder);
-    const removing = selectedFolders.includes(folder);
-    const ancestors = ancestorFolders(folder);
-    const folders = removing
-      ? selectedFolders.filter(
-          (item) => !subtree.includes(item) && !ancestors.includes(item)
-        )
-      : Array.from(new Set([...selectedFolders, ...subtree]));
-    onChange({ secrets: selectedSecrets, folders });
+    onChange({
+      secrets: selectedSecrets,
+      folders: toggleFolderValues(folderTree, selectedFolders, folder),
+    });
   };
 
   return (
@@ -441,8 +461,8 @@ function ScopeFields({
       <FilterableDropdown
         context={context}
         label="Secrets"
-        placeholder="Select secrets"
-        selectedLabels={selectedSecrets}
+        placeholder={addMode ? "Add secrets" : "Select secrets"}
+        selectedLabels={addMode ? [] : selectedSecrets}
         disabled={disabled}
       >
         {(filter) => (
@@ -459,8 +479,8 @@ function ScopeFields({
       <FilterableDropdown
         context={context}
         label="Folders"
-        placeholder="Select folders"
-        selectedLabels={selectedFolders.map(displayFolder)}
+        placeholder={addMode ? "Add folders" : "Select folders"}
+        selectedLabels={addMode ? [] : selectedFolders.map(displayFolder)}
         disabled={disabled}
       >
         {(filter) => {
@@ -499,8 +519,7 @@ export function ApiKeysPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [createForm, setCreateForm] = useState<CreateState>(emptyCreate);
   const [createError, setCreateError] = useState<string | null>(null);
-  const [grantForm, setGrantForm] = useState<ScopeState>(emptyScope);
-  const [revokeForm, setRevokeForm] = useState<ScopeState>(emptyScope);
+  const [accessForm, setAccessForm] = useState<ScopeState>(emptyScope);
 
   const [rotateTarget, setRotateTarget] = useState<ApiKeySummary | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ApiKeySummary | null>(null);
@@ -539,14 +558,15 @@ export function ApiKeysPage() {
   const selected = keys?.find((key) => key.name === selectedName) ?? null;
   const catalogFolders = folders ?? [];
   const availableSecrets = secretOptions(catalogFolders);
-  const revokeSecrets = secretOptions(catalogFolders, selected?.secrets ?? []);
-  const revokeFolders = withExtraFolders(catalogFolders, selected?.folders ?? []);
+  const accessChanged =
+    selected !== null &&
+    (!sameValues(accessForm.secrets, selected.secrets) ||
+      !sameValues(accessForm.folders, selected.folders));
 
   const selectKey = (key: ApiKeySummary) => {
     if (busy) return;
     setSelectedName(key.name);
-    setGrantForm(emptyScope());
-    setRevokeForm(emptyScope());
+    setAccessForm({ secrets: key.secrets, folders: key.folders });
     setRotateTarget(null);
     setDeleteTarget(null);
     setDialogError(null);
@@ -637,47 +657,55 @@ export function ApiKeysPage() {
     }
   };
 
-  const submitGrant = async (event: Event) => {
-    event.preventDefault();
-    if (!selected || busy) return;
-    const scope = normalizeScope(grantForm);
-    if (!scope) {
-      setError("Select at least one secret or folder and try again.");
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const updated = await grantKey(selected.name, scope);
-      setKeys((previous) => upsertKey(previous ?? [], updated));
-      setGrantForm(emptyScope());
-      setNotice(`Granted access for "${updated.name}".`);
-    } catch (grantFailure) {
-      setError(describeError(grantFailure, "Check the grants and try again."));
-    } finally {
-      setBusy(false);
-    }
+  const toggleDraftSecret = (name: string) => {
+    setAccessForm((previous) => ({
+      ...previous,
+      secrets: toggleValue(previous.secrets, name),
+    }));
   };
 
-  const submitRevoke = async (event: Event) => {
+  const toggleDraftFolder = (folder: string) => {
+    const folderTree = buildFolderTree(catalogFolders);
+    setAccessForm((previous) => ({
+      ...previous,
+      folders: toggleFolderValues(folderTree, previous.folders, folder),
+    }));
+  };
+
+  const submitAccess = async (event: Event) => {
     event.preventDefault();
-    if (!selected || busy) return;
-    const scope = normalizeScope(revokeForm);
-    if (!scope) {
-      setError("Select at least one secret or folder and try again.");
-      return;
-    }
+    if (!selected || busy || !accessChanged) return;
+    const addedSecrets = accessForm.secrets.filter((name) => !selected.secrets.includes(name));
+    const removedSecrets = selected.secrets.filter((name) => !accessForm.secrets.includes(name));
+    const addedFolders = accessForm.folders.filter((folder) => !selected.folders.includes(folder));
+    const removedFolders = selected.folders.filter(
+      (folder) => !accessForm.folders.includes(folder)
+    );
     setBusy(true);
     setError(null);
     setNotice(null);
+    let updated = selected;
     try {
-      const updated = await revokeKey(selected.name, scope);
+      if (addedSecrets.length > 0 || addedFolders.length > 0) {
+        updated = await grantKey(selected.name, {
+          secrets: addedSecrets,
+          folders: addedFolders,
+        });
+      }
+      if (removedSecrets.length > 0 || removedFolders.length > 0) {
+        updated = await revokeKey(selected.name, {
+          secrets: removedSecrets,
+          folders: removedFolders,
+        });
+      }
       setKeys((previous) => upsertKey(previous ?? [], updated));
-      setRevokeForm(emptyScope());
-      setNotice(`Revoked access for "${updated.name}".`);
-    } catch (revokeFailure) {
-      setError(describeError(revokeFailure, "Check the grants and try again."));
+      setAccessForm({ secrets: updated.secrets, folders: updated.folders });
+      setNotice(`Saved access for "${updated.name}".`);
+    } catch (saveFailure) {
+      if (updated !== selected) {
+        setKeys((previous) => upsertKey(previous ?? [], updated));
+      }
+      setError(describeError(saveFailure, "Check the access list and try again."));
     } finally {
       setBusy(false);
     }
@@ -731,8 +759,7 @@ export function ApiKeysPage() {
       setKeys((previous) => (previous ?? []).filter((key) => key.name !== name));
       if (selectedName === name) {
         setSelectedName(null);
-        setGrantForm(emptyScope());
-        setRevokeForm(emptyScope());
+        setAccessForm(emptyScope());
       }
       setDeleteTarget(null);
       setNotice(`Deleted API key "${name}".`);
@@ -847,97 +874,102 @@ export function ApiKeysPage() {
                     <p class="detail-meta">Created {formatTimestamp(selected.created_at)}</p>
                   </div>
                   <span class="badge badge-indigo">
-                    {selected.secrets.length + selected.folders.length} grants
+                    {accessForm.secrets.length + accessForm.folders.length} grants
                   </span>
                 </div>
 
-                <div class="detail-block">
+                <form class="form detail-block" onSubmit={submitAccess} aria-labelledby="access-title">
                   <div class="detail-block-head">
-                    <h3>Current access</h3>
-                    <p class="detail-hint">Scopes this key can use right now.</p>
-                  </div>
-                  <dl class="scope-summary">
-                    <div>
-                      <dt>Secrets</dt>
-                      <dd>
-                        {selected.secrets.length > 0 ? (
-                          <ul class="grant-chips" aria-label="Granted secrets">
-                            {selected.secrets.map((secret) => (
-                              <li key={secret} class="grant-chip chip-secret">
-                                {secret}
-                              </li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <span class="empty-inline">None</span>
-                        )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Folders</dt>
-                      <dd>
-                        {selected.folders.length > 0 ? (
-                          <ul class="grant-chips" aria-label="Granted folders">
-                            {selected.folders.map((folder) => (
-                              <li key={folder} class="grant-chip chip-folder">
-                                {displayFolder(folder)}
-                              </li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <span class="empty-inline">None</span>
-                        )}
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-
-                <form class="form detail-block" onSubmit={submitGrant} aria-labelledby="grant-title">
-                  <div class="detail-block-head">
-                    <h3 id="grant-title">Add grants</h3>
+                    <h3 id="access-title">Access</h3>
                     <p class="detail-hint">
-                      Give this key access to more secrets or folders. Folders include their
-                      subfolders; Root covers every folder.
+                      Secrets and folders this key can use. Add or remove entries, then save.
+                      Folders include their subfolders; Root covers every folder.
                     </p>
                   </div>
-                  <ScopeFields
-                    context="Grant"
-                    selectedSecrets={grantForm.secrets}
-                    selectedFolders={grantForm.folders}
-                    availableSecrets={availableSecrets}
-                    availableFolders={catalogFolders}
-                    disabled={busy}
-                    onChange={setGrantForm}
-                    showHint={false}
-                  />
-                  <div class="form-actions">
-                    <button type="submit" class="btn btn-primary" disabled={busy}>
-                      Grant access
-                    </button>
-                  </div>
-                </form>
 
-                <form class="form detail-block" onSubmit={submitRevoke} aria-labelledby="revoke-title">
-                  <div class="detail-block-head">
-                    <h3 id="revoke-title">Remove grants</h3>
-                    <p class="detail-hint">
-                      Revoke existing access from this key. Selecting a folder includes its
-                      subfolders.
-                    </p>
+                  <div class="access-editor">
+                    <div class="access-group">
+                      <div class="access-group-head">
+                        <span class="access-group-label">Secrets</span>
+                        <span class="access-count">{accessForm.secrets.length}</span>
+                      </div>
+                      {accessForm.secrets.length > 0 ? (
+                        <ul class="grant-chips" aria-label="Selected secrets">
+                          {accessForm.secrets.map((secret) => (
+                            <li key={secret} class="grant-chip chip-secret">
+                              <span>{secret}</span>
+                              <button
+                                type="button"
+                                class="chip-remove"
+                                aria-label={`Remove secret ${secret}`}
+                                onClick={() => toggleDraftSecret(secret)}
+                                disabled={busy}
+                              >
+                                <RemoveIcon />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p class="empty-inline">No secrets selected.</p>
+                      )}
+                    </div>
+
+                    <div class="access-group">
+                      <div class="access-group-head">
+                        <span class="access-group-label">Folders</span>
+                        <span class="access-count">{accessForm.folders.length}</span>
+                      </div>
+                      {accessForm.folders.length > 0 ? (
+                        <ul class="grant-chips" aria-label="Selected folders">
+                          {accessForm.folders.map((folder) => (
+                            <li key={folder} class="grant-chip chip-folder">
+                              <span>{displayFolder(folder)}</span>
+                              <button
+                                type="button"
+                                class="chip-remove"
+                                aria-label={`Remove folder ${displayFolder(folder)}`}
+                                onClick={() => toggleDraftFolder(folder)}
+                                disabled={busy}
+                              >
+                                <RemoveIcon />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p class="empty-inline">No folders selected.</p>
+                      )}
+                    </div>
+
+                    <ScopeFields
+                      context="Key access"
+                      addMode
+                      selectedSecrets={accessForm.secrets}
+                      selectedFolders={accessForm.folders}
+                      availableSecrets={availableSecrets}
+                      availableFolders={catalogFolders}
+                      disabled={busy}
+                      onChange={setAccessForm}
+                      showHint={false}
+                    />
                   </div>
-                  <ScopeFields
-                    context="Revoke"
-                    selectedSecrets={revokeForm.secrets}
-                    selectedFolders={revokeForm.folders}
-                    availableSecrets={revokeSecrets}
-                    availableFolders={revokeFolders}
-                    disabled={busy}
-                    onChange={setRevokeForm}
-                    showHint={false}
-                  />
+
+                  <p
+                    class={`detail-save-status${accessChanged ? " is-dirty" : ""}`}
+                    role="status"
+                  >
+                    {accessChanged
+                      ? "You have unsaved access changes."
+                      : "Access matches the saved grants."}
+                  </p>
                   <div class="form-actions">
-                    <button type="submit" class="btn" disabled={busy}>
-                      Revoke access
+                    <button
+                      type="submit"
+                      class="btn btn-primary"
+                      disabled={busy || !accessChanged}
+                    >
+                      Save changes
                     </button>
                   </div>
                 </form>
