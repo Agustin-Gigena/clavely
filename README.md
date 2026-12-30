@@ -7,7 +7,6 @@
   <a href="LICENSE-MIT"><img alt="license" src="https://img.shields.io/badge/license-MIT-e879f9?labelColor=0b0f19&style=flat-square"></a>
   <img alt="MCP stdio" src="https://img.shields.io/badge/MCP-stdio-818cf8?labelColor=0b0f19&style=flat-square">
   <img alt="Rust CLI" src="https://img.shields.io/badge/CLI-Rust-67e8f9?labelColor=0b0f19&style=flat-square">
-  [![Socket Badge](https://badge.socket.dev/npm/package/clavely/latest)](https://badge.socket.dev/npm/package/clavely/latest)
 </p>
 
 <p align="center">
