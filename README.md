@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="#install">Install</a> · <a href="#quick-start">Quick start</a> · <a href="#agent-skill">Agent skill</a> · <a href="#mcp">MCP</a> · <a href="#commands">Commands</a> · <a href="#security">Security</a> · <a href="docs/USER_GUIDE.md">User guide</a>
+  <a href="#install">Install</a> · <a href="#quick-start">Quick start</a> · <a href="#agent-skill">Agent skill</a> · <a href="#mcp">MCP</a> · <a href="#commands">Commands</a> · <a href="#security">Security</a> · <a href="THREAT-MODEL.md">Threat model</a> · <a href="docs/DEMO.md">Demo</a> · <a href="docs/USER_GUIDE.md">User guide</a>
 </p>
 
 ## Why clavely
@@ -32,7 +32,7 @@
 > Read https://github.com/Agustin-Gigena/clavely/blob/main/agent-install.md and follow it to install the clavely CLI, agent skill, and MCP server in the harness you are running in. Do not initialize a vault, create API keys, or ask for secrets.
 > ```
 
-See the [User Guide](docs/USER_GUIDE.md) for a step-by-step walkthrough covering installation, approvals, Bitwarden, agent integrations, and troubleshooting.
+See the [User Guide](docs/USER_GUIDE.md) for a step-by-step walkthrough covering installation, approvals, Bitwarden, agent integrations, and troubleshooting. For a reproducible fake-value demo, see [docs/DEMO.md](docs/DEMO.md).
 
 ## Install
 
@@ -197,6 +197,8 @@ Each secret has a policy:
 
 ## Security
 
+See [THREAT-MODEL.md](THREAT-MODEL.md) for the full threat model and limitations. Report vulnerabilities privately following [SECURITY.md](SECURITY.md).
+
 ### Threat model
 
 In scope:
@@ -243,6 +245,8 @@ Local value encryption is symmetric XChaCha20-Poly1305; a 256-bit key retains ro
 - The npm package bundles prebuilt binaries for linux-x64, linux-arm64, darwin-x64, darwin-arm64, and win32-x64; other platforms can use a release tarball.
 
 ## Development
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, checks, and pull request guidelines.
 
 ```sh
 npm --prefix web ci
