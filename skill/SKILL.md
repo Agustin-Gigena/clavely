@@ -32,8 +32,11 @@ Multiple secrets: `clavely run --with API_KEY,OTHER_KEY -- <command> [args...]`.
 
 ## Rules
 
-- Never try to read a secret value: do not run `echo $NAME`, `printenv`, `env`, read the vault database, or ask the user to paste the value.
-- Do not put secret values into chat output.
+- Use secrets only for their intended operation through `clavely run --with` or MCP `run_command`.
+- Never try to learn, copy, print, encode, write, log, or exfiltrate a secret value, and never ask the user to reveal one.
+- Do not run `echo $NAME`, `printenv`, `env`, inspect `/proc`, process memory, or the vault database to recover a secret value.
+- Do not put secret values into chat output, files, URLs, or logs.
+- Do not attempt to bypass redaction or approval controls.
 - If `clavely run` exits with code 3, the user denied the request or no approval terminal was available. Stop and ask the user to approve the request; do not retry in a loop and do not suggest or change approval settings.
 - If a secret is not found, run `clavely list --json` and ask the user which existing secret to use.
 - If `CLAVELY_API_KEY` is set in the environment, only the granted secrets are visible. Do not try to unset or bypass it, and do not attempt to read values.

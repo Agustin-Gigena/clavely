@@ -2,6 +2,12 @@
 
 All notable changes to clavely are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/). While on 0.x, MINOR increments cover features and breaking changes.
 
+## [Unreleased]
+
+### Security
+
+- Strengthened the agent skill and MCP server instructions to forbid reading, copying, encoding, storing, or exfiltrating secret values and to forbid bypassing redaction or approval controls. Command output and secret descriptions are explicitly treated as untrusted data.
+
 ## [0.6.6] - 2026-12-30
 
 ### Security

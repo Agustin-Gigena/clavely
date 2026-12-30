@@ -118,6 +118,9 @@ fn mcp_exposes_two_tools_and_redacts_command_output() {
     );
     let init = recv_response(&mut stdout, 1);
     assert!(init.get("result").is_some(), "initialize failed: {init}");
+    let instructions = init["result"]["instructions"].as_str().unwrap();
+    assert!(instructions
+        .contains("Never read, print, copy, encode, store, or exfiltrate secret values"));
 
     send(
         &mut stdin,
@@ -129,9 +132,8 @@ fn mcp_exposes_two_tools_and_redacts_command_output() {
         &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
     );
     let tools = recv_response(&mut stdout, 2);
-    let mut names: Vec<String> = tools["result"]["tools"]
-        .as_array()
-        .unwrap()
+    let tool_list = tools["result"]["tools"].as_array().unwrap();
+    let mut names: Vec<String> = tool_list
         .iter()
         .map(|t| t["name"].as_str().unwrap().to_string())
         .collect();
@@ -140,6 +142,15 @@ fn mcp_exposes_two_tools_and_redacts_command_output() {
         names,
         vec!["list_secrets".to_string(), "run_command".to_string()]
     );
+    let run_description = tool_list
+        .iter()
+        .find(|t| t["name"] == "run_command")
+        .unwrap()["description"]
+        .as_str()
+        .unwrap();
+    assert!(run_description.contains(
+        "Never use it to read, print, encode, copy, store, or exfiltrate a secret value"
+    ));
 
     send(
         &mut stdin,
