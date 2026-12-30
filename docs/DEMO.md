@@ -21,7 +21,7 @@ tests and demos only and is never enabled in release builds.
 
 ## Reproducible script
 
-Requirements: Rust, Node.js 18+, and a checkout of the repository.
+Requirements: Rust, Node.js 22.22.2+ (for the web build), and a checkout of the repository.
 
 ```sh
 ./scripts/demo.sh

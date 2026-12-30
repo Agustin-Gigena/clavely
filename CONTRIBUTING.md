@@ -20,7 +20,7 @@ and pull requests.
 Requirements:
 
 - Rust stable
-- Node.js 18 or newer for the npm launcher and web console build
+- Node.js 18 or newer for the npm launcher; Node.js 22.22.2+ for frontend tests and builds (CI uses Node 24)
 - an OS keyring for normal owner operations
 - Bitwarden CLI (`bw`) only if you work on Bitwarden-backed secrets
 
