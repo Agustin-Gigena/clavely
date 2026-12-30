@@ -3,6 +3,7 @@
 </p>
 
 <p align="center">
+  <a href="https://clavely.agigena.com"><img alt="website" src="https://img.shields.io/badge/website-clavely.agigena.com-818cf8?labelColor=0b0f19&style=flat-square"></a>
   <a href="https://www.npmjs.com/package/clavely"><img alt="npm" src="https://img.shields.io/npm/v/clavely?labelColor=0b0f19&color=22d3ee&style=flat-square"></a>
   <a href="LICENSE-MIT"><img alt="license" src="https://img.shields.io/badge/license-MIT-e879f9?labelColor=0b0f19&style=flat-square"></a>
   <img alt="MCP stdio" src="https://img.shields.io/badge/MCP-stdio-818cf8?labelColor=0b0f19&style=flat-square">
@@ -17,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="#install">Install</a> · <a href="#quick-start">Quick start</a> · <a href="#agent-skill">Agent skill</a> · <a href="#mcp">MCP</a> · <a href="#commands">Commands</a> · <a href="#security">Security</a> · <a href="THREAT-MODEL.md">Threat model</a> · <a href="docs/DEMO.md">Demo</a> · <a href="docs/USER_GUIDE.md">User guide</a>
+  <a href="https://clavely.agigena.com">Website</a> · <a href="#install">Install</a> · <a href="#quick-start">Quick start</a> · <a href="#agent-skill">Agent skill</a> · <a href="#mcp">MCP</a> · <a href="#commands">Commands</a> · <a href="#security">Security</a> · <a href="THREAT-MODEL.md">Threat model</a> · <a href="docs/DEMO.md">Demo</a> · <a href="docs/USER_GUIDE.md">User guide</a>
 </p>
 
 ## Why clavely
@@ -34,7 +35,7 @@
 > Read https://github.com/Agustin-Gigena/clavely/blob/main/agent-install.md and follow it to install the clavely CLI, agent skill, and MCP server in the harness you are running in. Do not initialize a vault, create API keys, or ask for secrets.
 > ```
 
-See the [User Guide](docs/USER_GUIDE.md) for a step-by-step walkthrough covering installation, approvals, Bitwarden, agent integrations, and troubleshooting. For a reproducible fake-value demo, see [docs/DEMO.md](docs/DEMO.md).
+Learn more at <https://clavely.agigena.com>. See the [User Guide](docs/USER_GUIDE.md) for a step-by-step walkthrough covering installation, approvals, Bitwarden, agent integrations, and troubleshooting. For a reproducible fake-value demo, see [docs/DEMO.md](docs/DEMO.md).
 
 ## Install
 
