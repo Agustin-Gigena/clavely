@@ -65,16 +65,19 @@ function MoreIcon() {
 }
 
 function KeyScope({ keySummary }: { keySummary: ApiKeySummary }) {
-  const parts: { kind: string; value: string }[] = [];
-  keySummary.folders.forEach((folder) => parts.push({ kind: "Folder", value: displayFolder(folder) }));
-  keySummary.secrets.forEach((secret) => parts.push({ kind: "Secret", value: secret }));
-  if (parts.length === 0) return <span class="key-scope">No grants</span>;
+  if (keySummary.folders.length === 0 && keySummary.secrets.length === 0) {
+    return <span class="key-scope empty-inline">No grants</span>;
+  }
   return (
     <span class="key-scope">
-      {parts.map((part, index) => (
-        <span key={`${part.kind}-${part.value}`}>
-          {index > 0 ? ", " : ""}
-          {part.kind} <code>{part.value}</code>
+      {keySummary.folders.map((folder) => (
+        <span class="tag tag-folder" key={`folder-${folder}`}>
+          Folder <code>{displayFolder(folder)}</code>
+        </span>
+      ))}
+      {keySummary.secrets.map((secret) => (
+        <span class="tag tag-secret" key={`secret-${secret}`}>
+          Secret <code>{secret}</code>
         </span>
       ))}
     </span>
@@ -150,22 +153,22 @@ export function OverviewPage({
       ) : (
         <>
           <div class="summary">
-            <span>
+            <span class="summary-item summary-secrets">
               <strong>{data.secrets.length}</strong>{" "}
               {data.secrets.length === 1 ? "secret" : "secrets"}
             </span>
-            <span>
+            <span class="summary-item summary-folders">
               <strong>{data.folders.length}</strong>{" "}
               {data.folders.length === 1 ? "folder" : "folders"}
             </span>
-            <span>
+            <span class="summary-item summary-keys">
               <strong>{data.keys.length}</strong>{" "}
               {data.keys.length === 1 ? "API key" : "API keys"}
             </span>
           </div>
 
           <div class="overview-grid">
-            <section class="section" aria-labelledby="overview-secrets-title">
+            <section class="section section-secrets" aria-labelledby="overview-secrets-title">
               <div class="section-head">
                 <div>
                   <h2 id="overview-secrets-title" class="section-title">
@@ -212,24 +215,24 @@ export function OverviewPage({
                     <tbody>
                       {data.secrets.map((secret) => (
                         <tr key={secret.name}>
-                          <td>
+                          <td data-label="Secret">
                             <span class="secret-name">{secret.name}</span>
                             <span class="secret-desc">{secret.description || "No description"}</span>
                           </td>
-                          <td>
+                          <td data-label="Folder">
                             <span class="folder">{displayFolder(secret.folder)}</span>
                           </td>
-                          <td>
+                          <td data-label="Approval">
                             <span class={`state-${secret.approval}`}>
                               {APPROVAL_LABELS[secret.approval]}
                             </span>
                           </td>
-                          <td>
+                          <td data-label="Source">
                             <span class={`source-${secret.source === "local" ? "local" : "bw"}`}>
                               {SOURCE_LABELS[secret.source]}
                             </span>
                           </td>
-                          <td class="cell-actions">
+                          <td class="cell-actions" data-label="">
                             <a
                               class="row-more"
                               href="/secrets"
@@ -247,7 +250,7 @@ export function OverviewPage({
               )}
             </section>
 
-            <section class="section" aria-labelledby="overview-keys-title">
+            <section class="section section-keys" aria-labelledby="overview-keys-title">
               <div class="section-head">
                 <div>
                   <h2 id="overview-keys-title" class="section-title">
@@ -279,7 +282,7 @@ export function OverviewPage({
             </section>
           </div>
 
-          <section class="section usage" aria-labelledby="overview-history-title">
+          <section class="section usage section-history" aria-labelledby="overview-history-title">
             <div class="section-head">
               <div>
                 <h2 id="overview-history-title" class="section-title">

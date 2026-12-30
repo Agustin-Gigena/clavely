@@ -180,7 +180,9 @@ describe("ApiKeysPage", () => {
     await waitFor(() =>
       expect(api.grantKey).toHaveBeenCalledWith("agent", { secrets: ["github"], folders: [] })
     );
-    await waitFor(() => expect(screen.getByText("Secrets: openai, github")).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByLabelText("Granted secrets").textContent).toContain("github")
+    );
 
     fireEvent.click(screen.getByRole("combobox", { name: "Revoke secrets" }));
     fireEvent.click(screen.getByRole("option", { name: "Revoke secret github" }));
@@ -189,7 +191,10 @@ describe("ApiKeysPage", () => {
     await waitFor(() =>
       expect(api.revokeKey).toHaveBeenCalledWith("agent", { secrets: ["github"], folders: [] })
     );
-    await waitFor(() => expect(screen.getByText("Secrets: openai")).toBeTruthy());
+    await waitFor(() => {
+      expect(screen.getByLabelText("Granted secrets").textContent).toContain("openai");
+      expect(screen.getByLabelText("Granted secrets").textContent).not.toContain("github");
+    });
   });
 
   test("renders folders and subfolders as a selectable tree", async () => {

@@ -424,7 +424,16 @@ export function SecretsPage({ info, folder }: { info: SessionInfo; folder?: stri
             </datalist>
             {createForm && (
               <section class="panel form-panel" aria-labelledby="new-secret-title">
-                <h2 id="new-secret-title">New secret</h2>
+                <div class="section-head">
+                  <div>
+                    <h2 id="new-secret-title" class="section-title">
+                      New secret
+                    </h2>
+                    <p class="section-sub">
+                      Provide either a local value or a Bitwarden reference.
+                    </p>
+                  </div>
+                </div>
                 <form class="form" onSubmit={submitCreate}>
                   <div class="form-grid">
                     <div class="field">
@@ -631,7 +640,7 @@ export function SecretsPage({ info, folder }: { info: SessionInfo; folder?: stri
                             key={secret.name}
                             class={selectedName === secret.name ? "row-selected" : undefined}
                           >
-                            <td>
+                            <td data-label="Secret">
                               <button
                                 type="button"
                                 class="table-link secret-name"
@@ -645,15 +654,15 @@ export function SecretsPage({ info, folder }: { info: SessionInfo; folder?: stri
                                 {secret.description || "No description"}
                               </span>
                             </td>
-                            <td>
+                            <td data-label="Folder">
                               <span class="folder">{displayFolder(secret.folder)}</span>
                             </td>
-                            <td>
+                            <td data-label="Approval">
                               <span class={`state-${secret.approval}`}>
                                 {APPROVAL_LABELS[secret.approval]}
                               </span>
                             </td>
-                            <td>
+                            <td data-label="Source">
                               <span class={`source-${secret.source === "local" ? "local" : "bw"}`}>
                                 {SOURCE_LABELS[secret.source]}
                               </span>

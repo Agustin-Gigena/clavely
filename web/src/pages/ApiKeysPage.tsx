@@ -406,6 +406,7 @@ function ScopeFields({
   availableFolders,
   disabled,
   onChange,
+  showHint = true,
 }: {
   context: string;
   selectedSecrets: string[];
@@ -414,6 +415,7 @@ function ScopeFields({
   availableFolders: FolderSummary[];
   disabled: boolean;
   onChange: (next: ScopeState) => void;
+  showHint?: boolean;
 }) {
   const folderTree = buildFolderTree(availableFolders);
   const toggleSecret = (name: string) => {
@@ -478,7 +480,11 @@ function ScopeFields({
           );
         }}
       </FilterableDropdown>
-      <p class="hint">Selecting a folder selects its subfolders; Root covers every folder.</p>
+      {showHint && (
+        <p class="hint scope-hint">
+          Selecting a folder selects its subfolders. Root covers every folder.
+        </p>
+      )}
     </div>
   );
 }
@@ -806,7 +812,7 @@ export function ApiKeysPage() {
                         key={key.name}
                         class={selectedName === key.name ? "row-selected" : undefined}
                       >
-                        <td>
+                        <td data-label="Name">
                           <button
                             type="button"
                             class="table-link"
@@ -817,9 +823,11 @@ export function ApiKeysPage() {
                             {key.name}
                           </button>
                         </td>
-                        <td>{formatTimestamp(key.created_at)}</td>
-                        <td>{key.secrets.length > 0 ? key.secrets.join(", ") : "—"}</td>
-                        <td>
+                        <td data-label="Created">{formatTimestamp(key.created_at)}</td>
+                        <td data-label="Secrets">
+                          {key.secrets.length > 0 ? key.secrets.join(", ") : "—"}
+                        </td>
+                        <td data-label="Folders">
                           {key.folders.length > 0
                             ? key.folders.map(displayFolder).join(", ")
                             : "—"}
@@ -834,24 +842,64 @@ export function ApiKeysPage() {
             {selected && (
               <section class="panel detail-panel" aria-labelledby="key-detail-title">
                 <div class="panel-header">
-                  <h2 id="key-detail-title">{selected.name}</h2>
-                  <span class="badge">
+                  <div class="detail-heading">
+                    <h2 id="key-detail-title">{selected.name}</h2>
+                    <p class="detail-meta">Created {formatTimestamp(selected.created_at)}</p>
+                  </div>
+                  <span class="badge badge-indigo">
                     {selected.secrets.length + selected.folders.length} grants
                   </span>
                 </div>
-                <p class="summary-line">Created {formatTimestamp(selected.created_at)}</p>
-                <p class="summary-line">
-                  Secrets: {selected.secrets.length > 0 ? selected.secrets.join(", ") : "None"}
-                </p>
-                <p class="summary-line">
-                  Folders:{" "}
-                  {selected.folders.length > 0
-                    ? selected.folders.map(displayFolder).join(", ")
-                    : "None"}
-                </p>
 
-                <form class="form" onSubmit={submitGrant} aria-labelledby="grant-title">
-                  <h3 id="grant-title">Grant access</h3>
+                <div class="detail-block">
+                  <div class="detail-block-head">
+                    <h3>Current access</h3>
+                    <p class="detail-hint">Scopes this key can use right now.</p>
+                  </div>
+                  <dl class="scope-summary">
+                    <div>
+                      <dt>Secrets</dt>
+                      <dd>
+                        {selected.secrets.length > 0 ? (
+                          <ul class="grant-chips" aria-label="Granted secrets">
+                            {selected.secrets.map((secret) => (
+                              <li key={secret} class="grant-chip chip-secret">
+                                {secret}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <span class="empty-inline">None</span>
+                        )}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Folders</dt>
+                      <dd>
+                        {selected.folders.length > 0 ? (
+                          <ul class="grant-chips" aria-label="Granted folders">
+                            {selected.folders.map((folder) => (
+                              <li key={folder} class="grant-chip chip-folder">
+                                {displayFolder(folder)}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <span class="empty-inline">None</span>
+                        )}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+
+                <form class="form detail-block" onSubmit={submitGrant} aria-labelledby="grant-title">
+                  <div class="detail-block-head">
+                    <h3 id="grant-title">Add grants</h3>
+                    <p class="detail-hint">
+                      Give this key access to more secrets or folders. Folders include their
+                      subfolders; Root covers every folder.
+                    </p>
+                  </div>
                   <ScopeFields
                     context="Grant"
                     selectedSecrets={grantForm.secrets}
@@ -860,6 +908,7 @@ export function ApiKeysPage() {
                     availableFolders={catalogFolders}
                     disabled={busy}
                     onChange={setGrantForm}
+                    showHint={false}
                   />
                   <div class="form-actions">
                     <button type="submit" class="btn btn-primary" disabled={busy}>
@@ -868,8 +917,14 @@ export function ApiKeysPage() {
                   </div>
                 </form>
 
-                <form class="form" onSubmit={submitRevoke} aria-labelledby="revoke-title">
-                  <h3 id="revoke-title">Revoke access</h3>
+                <form class="form detail-block" onSubmit={submitRevoke} aria-labelledby="revoke-title">
+                  <div class="detail-block-head">
+                    <h3 id="revoke-title">Remove grants</h3>
+                    <p class="detail-hint">
+                      Revoke existing access from this key. Selecting a folder includes its
+                      subfolders.
+                    </p>
+                  </div>
                   <ScopeFields
                     context="Revoke"
                     selectedSecrets={revokeForm.secrets}
@@ -878,6 +933,7 @@ export function ApiKeysPage() {
                     availableFolders={revokeFolders}
                     disabled={busy}
                     onChange={setRevokeForm}
+                    showHint={false}
                   />
                   <div class="form-actions">
                     <button type="submit" class="btn" disabled={busy}>
@@ -886,23 +942,29 @@ export function ApiKeysPage() {
                   </div>
                 </form>
 
-                <div class="form-actions">
-                  <button
-                    type="button"
-                    class="btn"
-                    onClick={() => openRotate(selected)}
-                    disabled={busy}
-                  >
-                    Rotate key
-                  </button>
-                  <button
-                    type="button"
-                    class="btn btn-danger"
-                    onClick={() => openDelete(selected)}
-                    disabled={busy}
-                  >
-                    Delete key
-                  </button>
+                <div class="detail-block detail-danger">
+                  <div class="detail-block-head">
+                    <h3>Key actions</h3>
+                    <p class="detail-hint">Rotate the token or remove this key permanently.</p>
+                  </div>
+                  <div class="form-actions">
+                    <button
+                      type="button"
+                      class="btn"
+                      onClick={() => openRotate(selected)}
+                      disabled={busy}
+                    >
+                      Rotate key
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-danger"
+                      onClick={() => openDelete(selected)}
+                      disabled={busy}
+                    >
+                      Delete key
+                    </button>
+                  </div>
                 </div>
               </section>
             )}

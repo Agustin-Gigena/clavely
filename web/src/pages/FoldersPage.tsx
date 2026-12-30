@@ -33,6 +33,21 @@ function navigateClick(
   onNavigate(href);
 }
 
+function FolderIcon() {
+  return (
+    <svg
+      class="folder-icon"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.7"
+      aria-hidden="true"
+    >
+      <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+    </svg>
+  );
+}
+
 function FolderTreeItem({
   node,
   onNavigate,
@@ -47,16 +62,25 @@ function FolderTreeItem({
       <div class="folder-row">
         <a
           href={href}
-          class="table-link"
+          class="table-link folder-link"
           onClick={(event) => navigateClick(event, href, onNavigate)}
         >
-          {node.label}
+          <FolderIcon />
+          <span>{node.label}</span>
         </a>
-        <span class="badge">
+        <span class="badge folder-count">
           {secretCount} {secretCount === 1 ? "secret" : "secrets"}
         </span>
       </div>
-      {secretCount > 0 && <p class="folder-secrets">{node.secrets.join(", ")}</p>}
+      {secretCount > 0 && (
+        <ul class="folder-secret-list" aria-label={`Secrets in ${node.label}`}>
+          {node.secrets.map((secret) => (
+            <li key={secret}>
+              <span class="secret-chip">{secret}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {node.children.length > 0 && (
         <ul class="folder-tree">
           {node.children.map((child) => (
