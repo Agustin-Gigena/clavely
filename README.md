@@ -7,6 +7,7 @@
   <a href="LICENSE-MIT"><img alt="license" src="https://img.shields.io/badge/license-MIT-e879f9?labelColor=0b0f19&style=flat-square"></a>
   <img alt="MCP stdio" src="https://img.shields.io/badge/MCP-stdio-818cf8?labelColor=0b0f19&style=flat-square">
   <img alt="Rust CLI" src="https://img.shields.io/badge/CLI-Rust-67e8f9?labelColor=0b0f19&style=flat-square">
+  <a href="https://www.tensorblock.co/mcp/servers/github-agustin-gigena-clavely-aede2387"><img src="https://mcp-index.tensorblock.co/v1/servers/github-agustin-gigena-clavely-aede2387/badge.svg" alt="Indexed on TensorBlock MCP Index" /></a>
 </p>
 
 <p align="center">
