@@ -90,6 +90,8 @@ jobs:
     permissions:
       contents: write
       id-token: write
+      attestations: write
+      artifact-metadata: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -102,6 +104,14 @@ jobs:
             echo "tag $GITHUB_REF_NAME points to a commit that is not on origin/main" >&2
             exit 1
           fi
+      - name: Generate source SBOM
+        uses: anchore/sbom-action@3ad7283483fc7af8ff2b4ea19663c2d5ca935e26 # v0.24.4
+        with:
+          path: .
+          format: spdx-json
+          output-file: clavely.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: artifacts
@@ -142,9 +152,26 @@ jobs:
           install_binary darwin-x64 artifacts/clavely-darwin-x64 clavely
           install_binary darwin-arm64 artifacts/clavely-darwin-arm64 clavely
           install_binary win32-x64 artifacts/clavely-win32-x64.exe clavely.exe
+      - name: Generate release checksums
+        run: |
+          set -euo pipefail
+          cd artifacts
+          sha256sum *.tar.gz | sort -k2 > SHA256SUMS
+      - name: Attest release tarballs
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: artifacts/*.tar.gz
+      - name: Attest release SBOM
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: artifacts/*.tar.gz
+          sbom-path: clavely.spdx.json
       - name: Publish package
         run: npm publish ./npm/clavely --access public
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          files: artifacts/*.tar.gz
+          files: |
+            artifacts/*.tar.gz
+            artifacts/SHA256SUMS
+            clavely.spdx.json

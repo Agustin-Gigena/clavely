@@ -2,6 +2,16 @@
 
 All notable changes to clavely are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/). While on 0.x, MINOR increments cover features and breaking changes.
 
+## [Unreleased]
+
+### Changed
+
+- Release artifacts now include `SHA256SUMS`, a source SPDX SBOM, and build/SBOM attestations. CI runs `cargo audit`, and Dependabot tracks Cargo dependencies.
+
+### Security
+
+- Updated `zbus` to 5.19.2 and `zvariant` to 5.15.2 to resolve RUSTSEC-2026-0740 and RUSTSEC-2026-0741.
+
 ## [0.6.4] - 2026-12-29
 
 ### Fixed
