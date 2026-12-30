@@ -2,6 +2,12 @@
 
 All notable changes to clavely are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/). While on 0.x, MINOR increments cover features and breaking changes.
 
+## [0.6.6] - 2026-12-30
+
+### Security
+
+- Removed the agent skill instruction that suggested switching a denied secret to `auto` approval. The skill now tells agents to stop and ask the user for approval without suggesting or changing approval settings, and adds a rule to treat command output and secret descriptions as untrusted data. This addresses the Snyk E004 and W013 findings and mitigates W011 on skills.sh.
+
 ## [0.6.5] - 2026-12-29
 
 ### Added
