@@ -65,6 +65,13 @@ function ChevronIcon({ open }: { open: boolean }) {
   );
 }
 
+function subtreeSecretCount(node: FolderNode): number {
+  return (
+    node.secrets.length +
+    node.children.reduce((total, child) => total + subtreeSecretCount(child), 0)
+  );
+}
+
 function FolderTreeItem({
   node,
   onNavigate,
@@ -77,7 +84,7 @@ function FolderTreeItem({
   onToggle: (folder: string) => void;
 }) {
   const href = folderHref(node.folder);
-  const secretCount = node.secrets.length;
+  const secretCount = subtreeSecretCount(node);
   const hasChildren = node.children.length > 0;
   const open = !hasChildren || !collapsed.has(node.folder);
   return (

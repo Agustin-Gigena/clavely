@@ -79,6 +79,12 @@ describe("FoldersPage", () => {
     await screen.findByRole("link", { name: "clients" });
     expect(screen.getByText("client-secret")).toBeTruthy();
     expect(screen.getByText("work-secret")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Root" }).closest(".folder-row")?.textContent).toContain(
+      "2 secrets"
+    );
+    expect(screen.getByRole("link", { name: "work" }).closest(".folder-row")?.textContent).toContain(
+      "2 secrets"
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Collapse folder work" }));
     expect(screen.queryByText("client-secret")).toBeNull();
