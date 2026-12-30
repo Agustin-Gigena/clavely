@@ -1,0 +1,36 @@
+name: Feature request
+description: Propose a focused improvement or integration.
+title: "[Feature]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the workflow you are trying to support. Do not include real
+        secrets, vault contents, API key tokens, or personal data.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or workflow
+      description: What are you trying to do, and what blocks you today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: A concrete interface, command, or behavior, if you have one.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+    validations:
+      required: false
+  - type: textarea
+    id: limits
+    attributes:
+      label: Security and compatibility notes
+      description: Does the change affect approvals, scoped access, secret values, storage, MCP tools, or release behavior?
+    validations:
+      required: false

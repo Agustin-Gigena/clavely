@@ -1,0 +1,55 @@
+name: Bug report
+description: Report a reproducible bug in clavely.
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include real secrets, vault contents, master keys, generated
+        `clv_` tokens, or personal data. Use fake values such as `sk-demo-123`
+        and a throwaway `CLAVELY_HOME`.
+
+        For a suspected security vulnerability, follow SECURITY.md instead of
+        opening a public issue.
+  - type: input
+    id: version
+    attributes:
+      label: clavely version
+      description: Output of `clavely --version`.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, agent harness or MCP client, and how clavely was installed.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Exact commands or MCP calls, using fake values and a throwaway vault.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include redacted output and exit codes; remove secrets and personal paths.
+    validations:
+      required: true
+  - type: textarea
+    id: threat-model
+    attributes:
+      label: Security-boundary impact
+      description: If relevant, explain how this relates to THREAT-MODEL.md and the documented limits.
+    validations:
+      required: false
