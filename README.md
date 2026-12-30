@@ -8,6 +8,7 @@
   <img alt="MCP stdio" src="https://img.shields.io/badge/MCP-stdio-818cf8?labelColor=0b0f19&style=flat-square">
   <img alt="Rust CLI" src="https://img.shields.io/badge/CLI-Rust-67e8f9?labelColor=0b0f19&style=flat-square">
   <a href="https://www.tensorblock.co/mcp/servers/github-agustin-gigena-clavely-aede2387"><img src="https://mcp-index.tensorblock.co/v1/servers/github-agustin-gigena-clavely-aede2387/badge.svg" alt="Indexed on TensorBlock MCP Index" /></a>
+  <a href="https://www.skills.sh/Agustin-Gigena/clavely/clavely"><img alt="skills.sh" src="https://skills.sh/b/Agustin-Gigena/clavely"></a>
 </p>
 
 <p align="center">
@@ -111,6 +112,14 @@ npx --yes clavely skill > ~/.agents/skills/clavely/SKILL.md
 ```
 
 If `clavely` is already on your `PATH`, `clavely skill > ~/.agents/skills/clavely/SKILL.md` is equivalent. Adjust the directory to your agent's skills folder (for example `~/.claude/skills`, `~/.codex/skills`, or `~/.qwen/skills`). The skill teaches the agent to discover names with `clavely list --json`, use secrets only through `clavely run --with`, never try to read values, and stop on exit code 3.
+
+Or install it through skills.sh with the skills CLI (Node.js 22.20+):
+
+```sh
+npx skills add Agustin-Gigena/clavely
+```
+
+The skill listing is at <https://www.skills.sh/Agustin-Gigena/clavely/clavely>.
 
 ### MCP
 
