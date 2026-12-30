@@ -256,7 +256,7 @@ Local value encryption is symmetric XChaCha20-Poly1305; a 256-bit key retains ro
 
 ## Development
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, checks, and pull request guidelines.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, checks, and pull request guidelines. The published npm launcher still supports Node.js 18+; frontend tests and builds require Node.js 22.22.2+ (CI uses Node 24).
 
 ```sh
 npm --prefix web ci
