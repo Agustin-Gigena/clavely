@@ -1,6 +1,6 @@
 {
   "name": "clavely",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "description": "Secret broker for coding agents: inject secrets into commands and redact their values from output.",
   "license": "MIT",
   "author": "Agustin Gigena",

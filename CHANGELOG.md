@@ -2,11 +2,22 @@
 
 All notable changes to clavely are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/). While on 0.x, MINOR increments cover features and breaking changes.
 
-## [Unreleased]
+## [0.6.5] - 2026-12-29
+
+### Added
+
+- Owner web console: folders render as a collapsible tree with expandable nodes and recursive secret counts, and API key details use one editable access list with a single **Save changes** action.
+- History can be filtered by secret, folder, API key/owner actor, and date range (UTC), with a visible result count and clear-filters action.
+- Improved page separation, typography, contrast, mobile table layouts, and dual-color brand accents across the console.
+- README and `agent-install.md` document the `omp` harness paths and include a copy-ready agent install prompt.
 
 ### Changed
 
 - Release artifacts now include `SHA256SUMS`, a source SPDX SBOM, and build/SBOM attestations. CI runs `cargo audit`, and Dependabot tracks Cargo dependencies.
+
+### Fixed
+
+- Folder and Root secret counts now include secrets in all descendant folders.
 
 ### Security
 
